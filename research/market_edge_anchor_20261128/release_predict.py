@@ -68,7 +68,7 @@ def compact_formation(ts,kind):
     sep="-" if KINDS[kind][2] else "="
     return "; ".join(sep.join(map(str,a))+sep+"{"+",".join(map(str,sorted(b)))+"}" for a,b in blocks.items())
 
-COUNTS={"exacta":2,"quinella":15,"wide":4,"trio":3,"trifecta":2}
+COUNTS={"exacta":2,"quinella":4,"wide":4,"trio":3,"trifecta":6}
 def make_race(payload):
     riders=payload["riders"]
     cars=tuple(sorted(int(x["car"]) for x in riders))
