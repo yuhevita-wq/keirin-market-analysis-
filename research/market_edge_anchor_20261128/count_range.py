@@ -1,6 +1,7 @@
 """Learn adaptive ticket counts and range bounds for all five bets, without changing the original ranking engine."""
 from unrestricted import *
 from sklearn.linear_model import Ridge
+from release_predict import score as portable_score
 from scipy.sparse import csr_matrix
 from scipy.stats import spearmanr
 import hashlib
@@ -18,17 +19,8 @@ def earlier_ticket_model(df,fs,mask,alpha):
     return np.clip(m.predict(X),1e-10,1e12)
 def frozen_scores(fs,model):
     # Reconstruct the DictVectorizer/StandardScaler/Poisson regression computation exactly.
-    lookup={x:i for i,x in enumerate(model["feature_names"])}
-    coeff=np.asarray(model["coef"])/np.asarray(model["scale"])
-    out=[]
-    for f in fs:
-        z=float(model["intercept"])
-        for k,v in f.items():
-            if isinstance(v,str):k=k+"="+v;v=1.
-            j=lookup.get(k)
-            if j is not None:z+=coeff[j]*v
-        out.append(np.exp(np.clip(z,np.log(1e-10),np.log(1e12))))
-    return np.asarray(out)
+    return np.asarray([portable_score(model,f) for f in fs])
+
 def count_data(df,pred,mask,races):
     d=df.loc[mask].copy();d["pred"]=pred[mask];meta=[];fs=[]
     for rid,z in d.groupby("rid",sort=False):
@@ -121,6 +113,14 @@ def one_kind(races,pay,bundle,kind,clean):
     for period_name in PERIODS:
         mask=df.period.eq(period_name).to_numpy()
         z,f=count_data(df,frozen,mask,races);arrays_by[period_name]=arrays(z,predict_count(m,f))
+    # Verify unchanged ranking against original successful research artifact.
+    ref=pd.read_csv("reference/unrestricted_formations.csv.gz",dtype={"rid":str})
+    ref=ref[(ref["mode"]=="original")&(ref["model"]=="four_conditions")&(ref["policy"]=="multi_ticket")&(ref.kind==kind)]
+    saved={x.rid:{tuple(map(int,t.split("-"))) for t in x.tickets.split(";")} for x in ref.itertuples()}
+    old_k=bundle["counts"][kind]
+    test_rank=rank_races(df,frozen)["test"]
+    assert len(test_rank)==len(saved)==171
+    for rid,z in test_rank:assert set(z.ticket.iloc[:old_k])==saved[rid],(kind,rid,"frozen ranking mismatch")
     K=int(df.legal_count.max());choices,roi,mean,hr,lo,hi=search_intervals(arrays_by["validation"],K)
     choices["unrestricted_adaptive"]=(1,K)
     # Current proposed counts, for comparison only. Not used to restrict the search.
