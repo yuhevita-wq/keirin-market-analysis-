@@ -86,7 +86,7 @@ def make_race(payload):
         n=x["history_n"];s=x["history_top2_count"];pos=x["line_position"]
         if n is not None and (not isinstance(n,int) or n<0):raise ValueError("invalid history_n")
         if s is not None and (not isinstance(s,int) or s<0 or (n is not None and s>n)):raise ValueError("invalid history_top2_count")
-        if pos is not None and (not isinstance(pos,int) or not 1<=pos<=9):raise ValueError("invalid line_position")
+        if pos is not None and (not isinstance(pos,(int,float)) or not math.isfinite(pos)):raise ValueError("invalid line_position")
         fs[int(x["car"])]=(n if n is not None else -1,(s+1)/(n+7) if n is not None and s is not None else -1,pos if pos is not None else -1)
     h=lambda a,k:fs[a][k]
     A={a for a in cars if h(a,1)>0.036474499851465225 and a>3 and p2[a]>0.07931389287114143}
