@@ -1,7 +1,7 @@
 """Portable bounded adaptive inference, using frozen research coefficients."""
 import math,json,sys
 from release_predict import make_race,market_probabilities,all_tickets,feature,score,compact_formation,KINDS
-BOUNDS={"exacta":[4,8],"quinella":[2,4],"wide":[3,7],"trio":[6,12],"trifecta":[5,10]}
+BOUNDS={"exacta":[4,8],"quinella":[2,4],"wide":[3,5],"trio":[6,12],"trifecta":[5,10]}
 def linear(model,f):
     return float(model["intercept"])+sum((float(f.get(k,0))/s)*w for k,s,w in zip(model["feature_names"],model["scale"],model["coef"]))
 def count_features(r,ranked):
