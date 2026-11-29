@@ -147,6 +147,7 @@ def main():
         report["prediction"][name]={s+"_"+c:dict(races=len(a),logloss=float(np.mean(a,axis=0)[0]),top1=float(np.mean(a,axis=0)[1]),brier=float(np.mean(a,axis=0)[2])) for (s,c),a in parts.items()}
         pred[name]=pr
         print("SYSTEM_PREDICTION",name,json.dumps(report["prediction"][name]),flush=True)
+    del groups
     # Recreate actual deployed counts and old rankings on the original qualified cohort.
     old={}
     for kind in BET:
@@ -157,17 +158,22 @@ def main():
     data=[]
     for rid,r in races.items():
         ts=list(permutations(r["cars"],3));m=mask4(r)
+        aggregated={name:aggregate(r,ts,pred[name][rid]) for name in models}
         for kind in BET:
             y=verified(r,kind,pay[rid].get(kind,set()))
             if y is None:continue
             for name in models:
-                p=aggregate(r,ts,pred[name][rid])[kind]
+                p=aggregated[name][kind]
                 ranked,scores,q=rank_candidates(r,p,kind)
+                if name=="market":
+                    # Market probabilities alone imply no edge; deterministic popularity baseline.
+                    ranked=sorted(q,key=lambda t:(-q[t],t))
+                    scores={t:1.0 for t in q}
                 for k in range(BOUNDS[kind][0],min(BOUNDS[kind][1],len(ranked))+1):
                     chosen=ranked[:k]
                     data.append(dict(rid=rid,date=r["date"],period=period(r["date"]),mask=m,kind=kind,model=name,points=k,payout=sum(y.get(t,0) for t in chosen),matched=(old[kind].get(rid)==k),features=race_inputs(r,kind,chosen,scores,q,p)))
             if rid in old[kind]:
-                p=aggregate(r,ts,pred["market"][rid])[kind];ranked,scores,q=rank_candidates(r,p,kind,frozen["models"][kind]);k=old[kind][rid];chosen=ranked[:k]
+                p=aggregated["market"][kind];ranked,scores,q=rank_candidates(r,p,kind,frozen["models"][kind]);k=old[kind][rid];chosen=ranked[:k]
                 data.append(dict(rid=rid,date=r["date"],period=period(r["date"]),mask=m,kind=kind,model="current",points=k,payout=sum(y.get(t,0) for t in chosen),matched=True,features=race_inputs(r,kind,chosen,scores,q,p)))
     # No evaluation outcome used to choose the model on Q2; retain all candidates separately.
     df=pd.DataFrame(data)
