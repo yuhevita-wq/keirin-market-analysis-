@@ -1,0 +1,40 @@
+name: Full race monthly collector
+on:
+  workflow_call:
+    inputs:
+      month:
+        required: true
+        type: string
+permissions:
+  contents: write
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      MONTH: ${{ inputs.month }}
+      PYTHONPATH: src
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            odds_market
+            src
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install requests beautifulsoup4 lxml
+      - run: |
+          python -m py_compile odds_market/full_race_collect.py odds_market/full_race_pilot.py
+          python -m odds_market.test_collect_all_odds
+      - name: Collect full race records, encrypt and verify storage
+        run: python -u -m odds_market.full_race_collect --month "$MONTH"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: full-race-audit-${{ inputs.month }}
+          path: full-race-audit/
+          if-no-files-found: warn
+          retention-days: 90
