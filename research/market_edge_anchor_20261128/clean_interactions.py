@@ -15,7 +15,7 @@ def build_cards():
     rr["car"]=pd.to_numeric(rr.car_no,errors="coerce")
     rr["pos"]=pd.to_numeric(rr.finish_position,errors="coerce")
     rr["key"]=rr.provisional_player_key.fillna("");rr["cls"]=rr["class"].fillna("")
-    rr["day"]=pd.to_datetime(rr.race_date).astype("int64")//86400000000000
+    rr["day"]=pd.to_datetime(rr.race_date).to_numpy(dtype="datetime64[D]").astype(np.int64)
     valid=set(rc.loc[rc.verified_podium.str.lower().isin(["true","1","yes"]),"race_id"])
     # Assign histories to ALL entries, independent of current finish_position/result_status.
     # Only verified earlier starts contribute; explicitly identified DNF/DQ are non-podium starts.
@@ -90,7 +90,7 @@ def features(r):
     # Learned role/ability interactions; no invented same-line identifiers.
     for j,k in combinations(range(3),2):
         a,b=R[I[:,j]],R[I[:,k]]
-        for x in (1,2,3,5,6,7,8,10,11,12):cols.extend([a[:,x]*b[:,x],a[:,x]-b[:,x]])
+        for x in (1,2,3,5,6,11):cols.append(a[:,x]*b[:,x])
         for x,y in ((1,5),(2,5),(3,6),(7,8),(5,6),(2,11),(3,12)):
             cols.extend([a[:,x]*b[:,y],a[:,y]*b[:,x]])
     F=np.stack(cols,axis=1).astype(np.float32)
@@ -174,7 +174,8 @@ def main():
             if y is None:continue
             k=BOUNDS[kind][0]
             for mode in ("market_popularity","corrected_rank"):
-                if mode=="market_popularity":ranked=sorted(market_probabilities(r,kind),key=lambda t:(-market_probabilities(r,kind)[t],t))
+                if mode=="market_popularity":
+                    q=market_probabilities(r,kind);ranked=sorted(q,key=lambda t:(-q[t],t))
                 else:ranked,_,_=rank_candidates(r,a[kind],kind)
                 if len(ranked)<k:continue
                 records.append(dict(rid=rid,date=r["date"],stage=stage(r["date"]),kind=kind,mode=mode,selected=rid in eligible,points=k,payout=sum(y.get(t,0) for t in ranked[:k])))
