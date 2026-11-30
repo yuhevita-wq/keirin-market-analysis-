@@ -1,0 +1,57 @@
+name: Haruq - compare frozen ranking on corrected race cohort
+on:
+  push:
+    branches: ['research/haruq-clean-frozen-comparison-20261130']
+    paths: ['.github/workflows/haruq-clean-frozen-comparison.yml','research/market_edge_anchor_20261128/clean_frozen_comparison.py']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  learn:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      OPENBLAS_NUM_THREADS: '2'
+      OMP_NUM_THREADS: '2'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            data/rider_condition_2025_202610_full
+            data/odds_only
+            data/2025
+            data/2026_h1
+            data/a_class_12
+            data/a3_challenge
+            data/all_classes
+            research/market_edge_anchor_20261128
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install numpy==2.4.6 pandas==3.1.1 scipy==1.17.1 scikit-learn==1.9.1 joblib==1.6.0 threadpoolctl==3.8.0 narwhals==2.29.0
+      - uses: actions/download-artifact@v4
+        with:
+          name: haruq-frozen-four-condition-engine
+          run-id: 46148673944
+          github-token: ${{ github.token }}
+          path: frozen
+      - uses: actions/download-artifact@v4
+        with:
+          name: adaptive-count-range-results
+          run-id: 46151348218
+          github-token: ${{ github.token }}
+          path: adaptive
+      - uses: actions/download-artifact@v4
+        with:
+          name: clean-interactions-results
+          run-id: 46322209246
+          github-token: ${{ github.token }}
+          path: clean
+      - run: python -m py_compile research/market_edge_anchor_20261128/clean_frozen_comparison.py
+      - run: python -u research/market_edge_anchor_20261128/clean_frozen_comparison.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: clean-frozen-comparison-results
+          path: clean_frozen_comparison_output/
