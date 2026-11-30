@@ -1,0 +1,41 @@
+name: LaboQ direct profit policy discovery
+on:
+  push:
+    branches: [research/laboq-autonomous-discovery-20261130]
+    paths:
+      - '.github/workflows/laboq-autonomous-discovery.yml'
+      - 'research/laboq_autonomous_discovery_20261130/**'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  discover:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      OMP_NUM_THREADS: '2'
+      OPENBLAS_NUM_THREADS: '2'
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install numpy pandas scipy scikit-learn
+      - name: Retrieve pinned historical data loaders
+        run: |
+          for f in train.py train_purchase.py; do
+            gh api -H "Accept: application/vnd.github.raw+json" "repos/yuhevita-wq/keirin-market-analysis-/contents/research/laboq-ml/$f?ref=cbd6afb756078cf40c731317ccb7a86424edefd8" > "$RUNNER_TEMP/$f"
+          done
+          cp research/laboq_wide_redesign_20261130/train_generation.py "$RUNNER_TEMP/"
+          cp research/laboq_frozen_race_gate_20261130/rich_gate.py "$RUNNER_TEMP/"
+          cp research/laboq_wide_learned_gate_20261130/train_gate.py "$RUNNER_TEMP/"
+          python -m py_compile "$RUNNER_TEMP/"*.py research/laboq_autonomous_discovery_20261130/discover.py
+      - name: Discover policy directly from observed rewards
+        run: python research/laboq_autonomous_discovery_20261130/discover.py "$RUNNER_TEMP/laboq-cache" discovery-output
+      - uses: actions/upload-artifact@v4
+        if: success() || failure()
+        with:
+          name: laboq-autonomous-discovery
+          path: discovery-output/
+          if-no-files-found: warn
