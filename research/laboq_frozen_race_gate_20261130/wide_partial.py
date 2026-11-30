@@ -13,6 +13,8 @@ from sklearn.linear_model import Ridge
 from sklearn.pipeline import make_pipeline
 from sklearn.impute import SimpleImputer
 from sklearn.preprocessing import StandardScaler
+import os
+sys.path.insert(0, os.environ['RUNNER_TEMP'])
 from train import prepare, published_inputs, load, winning_keys
 
 def build(cache):
