@@ -1,0 +1,34 @@
+name: Frozen LaboQ race-only gate
+on:
+  push:
+    branches: [research/laboq-frozen-race-gate-20261130]
+    paths:
+      - 'research/laboq_frozen_race_gate_20261130/input/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  train:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      OMP_NUM_THREADS: '2'
+      OPENBLAS_NUM_THREADS: '2'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Require actual frozen-version ledger
+        run: |
+          test -s research/laboq_frozen_race_gate_20261130/input/ledger.jsonl
+          test -s research/laboq_frozen_race_gate_20261130/input/source.sha
+      - run: python -m pip install numpy pandas scikit-learn
+      - name: Train and evaluate
+        run: |
+          python research/laboq_frozen_race_gate_20261130/train.py --ledger research/laboq_frozen_race_gate_20261130/input/ledger.jsonl --source-sha "$(cat research/laboq_frozen_race_gate_20261130/input/source.sha)"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: laboq-frozen-race-gate
+          path: laboq-gate-output/
+          if-no-files-found: error
