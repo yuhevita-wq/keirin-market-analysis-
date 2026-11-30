@@ -33,13 +33,33 @@ def build_groups(races):
     for rid,r in races.items():
         F,l,y,dims=design(r);groups[len(l)].append((rid,r["date"],F,l,y))
     return {n:dict(ids=[x[0] for x in z],dates=np.array([x[1] for x in z]),F=np.stack([x[2] for x in z]),logq=np.stack([x[3] for x in z]),y=np.array([x[4] for x in z])) for n,z in groups.items()},dims
+def fit_rolling(groups,p,until,alpha):
+    # Bounded batches: scale using past rows only; avoid duplicating the whole feature archive.
+    pieces=[];sums=np.zeros(p);nrows=N=0
+    for g in groups.values():
+        ids=np.flatnonzero(g["dates"]<until)
+        for j in range(0,len(ids),128):
+            ix=ids[j:j+128];F=g["F"][ix,:,:p]
+            sums+=np.einsum("ijk,ijk->k",F,F,dtype=np.float64,optimize=True)
+            nrows+=F.shape[0]*F.shape[1];N+=len(ix);pieces.append((g,ix))
+    scale=np.maximum(np.sqrt(sums/nrows),1e-6).astype(np.float32)
+    def objective(w):
+        v=0.;grad=np.zeros(p);raw=(w/scale).astype(np.float32)
+        for g,ix in pieces:
+            F=g["F"][ix,:,:p];l=g["logq"][ix];y=g["y"][ix]
+            t=l+F@raw;z=logsumexp(t,axis=1);v+=float((z-t[np.arange(len(y)),y]).sum(dtype=np.float64))
+            prob=np.exp(t-z[:,None]);prob[np.arange(len(y)),y]-=1
+            grad+=np.einsum("ij,ijk->k",prob,F,dtype=np.float64,optimize=True)/scale
+        return v/N+.5*alpha*(w@w),grad/N+alpha*w
+    opt=minimize(objective,np.zeros(p),jac=True,method="L-BFGS-B",options={"maxiter":100,"ftol":1e-8})
+    return dict(coef=(opt.x/scale).tolist(),alpha=alpha,converged=bool(opt.success),fit_races=N,iterations=int(opt.nit))
 def model_predictions(races):
     groups,dims=build_groups(races)
     variants={"market":(0,0),"calibrated":(4,.01),"individual":(dims[0],.01),"relative":(dims[1],.01),"relative_strong_reg":(dims[1],.1),"interactions":(dims[2],.1)}
     pred={k:{} for k in variants};metrics={};fits={}
     for start,end,label in FOLDS:
         for name,(p,alpha) in variants.items():
-            m=fit(groups,p,start,alpha,after="2025-04-01") if p else None
+            m=fit_rolling(groups,p,start,alpha) if p else None
             fits.setdefault(name,{})[label]=m
             vals=[];hits=[]
             for g in groups.values():
