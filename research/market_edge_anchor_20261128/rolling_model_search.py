@@ -61,8 +61,8 @@ def counts(n):
 def race_base(r):
     f=race_features(r)
     return [float(f[k]) for k in sorted(f)]
-def make_rows(races,pred,pay,kind):
-    rows=defaultdict(list)
+def prepare_kind(races,pred,pay,kind,name):
+    data=[]
     for rid,r in races.items():
         if r["date"]<"2025-10-01":continue
         y=verified(r,kind,pay[rid].get(kind,set()))
@@ -71,18 +71,20 @@ def make_rows(races,pred,pay,kind):
         tickets=list(q);Q=np.array([q[t] for t in tickets]);actual=r["prices"].get(kind)
         price=np.array([actual[t] for t in tickets]) if actual else 1/np.maximum(Q,1e-12)
         gross=np.array([y.get(t,0) for t in tickets]);base=race_base(r)
-        for name,pr in pred.items():
-            P0=aggregate(r,ts,pr[rid])[kind];P=np.array([P0[t] for t in tickets])
-            for exponent in (0.,.5,1.):
-                # Three predeclared ranking families: probability, intermediate, price-adjusted.
-                score=P*price**exponent
-                rank=np.lexsort((np.arange(len(P)),-Q,-score));p=P[rank];qq=Q[rank];ss=score[rank];pp=price[rank];gg=gross[rank]
-                cumsum=np.cumsum(gg);cp=np.cumsum(p);cq=np.cumsum(qq);cs=np.cumsum(ss);ce=np.cumsum(p*pp)
-                for k in counts(len(rank)):
-                    j=k-1
-                    f=base+[k,k/len(rank),float(cp[j]),float(cq[j]),float(cp[j]-cq[j]),float(cs[j]/k),float(ss[0]),float(ss[j]),float(ce[j]/k),float(p[0]),float(p[j]),float(qq[j]),float(np.mean(np.log(pp[:k])))]
-                    rows[(name,exponent)].append((rid,r["date"],split(r["date"]),k,int(cumsum[j]),f))
-    return rows
+        P0=aggregate(r,ts,pred[name][rid])[kind];P=np.array([P0[t] for t in tickets])
+        data.append((rid,r["date"],Q,price,gross,base,P))
+    return data
+def make_rows(data,exponent):
+    rows=[]
+    for rid,date,Q,price,gross,base,P in data:
+        score=P*price**exponent
+        rank=np.lexsort((np.arange(len(P)),-Q,-score));p=P[rank];qq=Q[rank];ss=score[rank];pp=price[rank];gg=gross[rank]
+        cumsum=np.cumsum(gg);cp=np.cumsum(p);cq=np.cumsum(qq);cs=np.cumsum(ss);ce=np.cumsum(p*pp);cl=np.cumsum(np.log(pp))
+        for k in counts(len(rank)):
+            j=k-1
+            f=np.asarray(base+[k,k/len(rank),float(cp[j]),float(cq[j]),float(cp[j]-cq[j]),float(cs[j]/k),float(ss[0]),float(ss[j]),float(ce[j]/k),float(p[0]),float(p[j]),float(qq[j]),float(cl[j]/k)],dtype=np.float32)
+            rows.append((rid,date,split(date),k,int(cumsum[j]),f))
+    return pd.DataFrame(rows,columns=["rid","date","stage","points","payout","features"])
 def choose(d,score,cut):
     v=d.assign(score=score).sort_values(["rid","score","points"],ascending=[True,False,True],kind="mergesort").drop_duplicates("rid")
     return v[v.score>=cut] if cut is not None else v.iloc[:0]
@@ -100,9 +102,11 @@ def stats(d):
         a["day_bootstrap_roi95"]=np.quantile(daily.payout.to_numpy()[i].sum(1)/daily.points.to_numpy()[i].sum(1),[.025,.975]).tolist()
     return a
 def run_kind(races,pred,pay,kind):
-    rows=make_rows(races,pred,pay,kind);candidates=[];stored={}
-    for (name,exponent),a in rows.items():
-        d=pd.DataFrame(a,columns=["rid","date","stage","points","payout","features"])
+    candidates=[];best_rows=None;best_profit=-float("inf");best_name=""
+    for name in pred:
+      data=prepare_kind(races,pred,pay,kind,name)
+      for exponent in (0.,.5,1.):
+        d=make_rows(data,exponent)
         tr=d[d.stage=="discovery"];va=d[d.stage=="validation"];te=d[d.stage=="evaluation"]
         X=lambda z:np.asarray(z.features.tolist(),dtype=np.float32)
         x=X(tr);vx=X(va);tx=X(te);y=tr.payout.to_numpy()/(100*tr.points.to_numpy())-1
@@ -115,19 +119,23 @@ def run_kind(races,pred,pay,kind):
             key=f"{name}|{exponent}|{label}"
             vd=choose(va,vscore,cut);td=choose(te,m.predict(tx),cut)
             item={"name":key,"validation_profit":profit,"cut":cut,"validation":stats(vd),"evaluation":stats(td)}
-            candidates.append(item);stored[key]=td.drop(columns="features")
+            candidates.append(item)
+            if (item["validation_profit"],key)>(best_profit,best_name):
+                best_profit=item["validation_profit"];best_name=key;best_rows=td.drop(columns="features").copy()
         # Also measure unselected fixed-count prediction for fair controlled comparisons.
         for k in (2,3,4,5,8,12):
             if k not in set(te.points):continue
             key=f"{name}|{exponent}|fixed{k}"
             vd=va[va.points==k];td=te[te.points==k]
             item={"name":key,"validation_profit":int((vd.payout-vd.points*100).sum()),"cut":None,"validation":stats(vd),"evaluation":stats(td)}
-            candidates.append(item);stored[key]=td.drop(columns="features")
+            candidates.append(item)
+            if (item["validation_profit"],key)>(best_profit,best_name):
+                best_profit=item["validation_profit"];best_name=key;best_rows=td.drop(columns="features").copy()
     # Cash-only fixed unit research: choose once on validation, with no-purchase comparator.
     best=max(candidates,key=lambda a:(a["validation_profit"],a["name"]))
     if best["validation_profit"]<=0:
         best={"name":"no_selection","validation_profit":0,"validation":stats(pd.DataFrame()),"evaluation":stats(pd.DataFrame())}
-    else:stored[best["name"]].to_csv(DEST/(kind+"_selected.csv.gz"),index=False,compression="gzip")
+    else:best_rows.to_csv(DEST/(kind+"_selected.csv.gz"),index=False,compression="gzip")
     return {"candidate_count":len(candidates),"chosen":best,"all_candidates":candidates}
 def main():
     races=collect_clean();pay=payments(set(races));coverage=Counter(r["date"][:7] for r in races.values())
