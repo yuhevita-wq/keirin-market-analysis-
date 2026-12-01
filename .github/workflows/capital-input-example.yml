@@ -1,0 +1,42 @@
+name: Capital input example audit
+on:
+  push:
+    branches: [capital-simulation-20261201]
+    paths: ['.github/workflows/capital-input-example.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  example:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            data/odds_only/odds_2025.jsonl.gz
+            data/result_universe_v2/combined/results_2025.jsonl.gz
+            data/2025/s_class_yosen/races.csv
+          sparse-checkout-cone-mode: false
+      - run: |
+          python - <<'PY'
+          import csv,gzip,json
+          with gzip.open('data/result_universe_v2/combined/results_2025.jsonl.gz','rt') as f:
+              results={}
+              for line in f:
+                  r=json.loads(line)
+                  if isinstance(r.get('finish_order'),list) and len(r['finish_order'])==3:
+                      results[str(r['race_id'])]=r['finish_order']
+          with open('data/2025/s_class_yosen/races.csv',encoding='utf-8-sig') as f:
+              races={r['race_id']:r for r in csv.DictReader(f)}
+          with gzip.open('data/odds_only/odds_2025.jsonl.gz','rt') as f:
+              for line in f:
+                  r=json.loads(line)
+                  rid=str(r['race_id'])
+                  if rid not in races or rid not in results:continue
+                  o=r['odds']; y=results[rid]
+                  t='-'.join(map(str,y));u='='.join(map(str,sorted(map(int,y))))
+                  if t not in o['3連単'] or u not in o['3連複']:continue
+                  print('ACTUAL_INPUT',json.dumps({'race':races[rid],'type':r['race_type'],'finish':y,'counts':{m:len(v) for m,v in o.items()},'lowest_odds':{m:sorted(v.items(),key=lambda x:x[1])[:8] for m,v in o.items()},'winning_odds':{t:o['3連単'][t],u:o['3連複'][u]}},ensure_ascii=False))
+                  break
+              else:raise RuntimeError('no example')
+          PY
