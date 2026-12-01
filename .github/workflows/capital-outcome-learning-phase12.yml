@@ -1,0 +1,67 @@
+name: Capital outcome learning phase 12
+on:
+  push:
+    branches: [capital-simulation-20261201]
+    paths: ['.github/workflows/capital-outcome-learning-phase12.yml','research/capital_simulation/outcome_learning.py']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  research:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      PYTHONUNBUFFERED: '1'
+      OPENBLAS_NUM_THREADS: '1'
+      OMP_NUM_THREADS: '1'
+      MKL_NUM_THREADS: '1'
+      PYTHONPATH: '.'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          filter: blob:none
+          sparse-checkout: |
+            /research/capital_simulation/
+            /research/deletion_ai/
+            /odds_market/
+            /data/audits/odds_only_export.json
+            /data/odds_only/odds_2025.jsonl.gz
+            /data/odds_only/odds_2026.jsonl.gz
+            /data/2025/**/entries.csv
+            /data/2025/**/races.csv
+            /data/2025/**/payouts.csv
+            /data/2026_h1/**/entries.csv
+            /data/2026_h1/**/races.csv
+            /data/2026_h1/**/payouts.csv
+            /data/2026_future_block1/**/entries.csv
+            /data/2026_future_block1/**/races.csv
+            /data/2026_future_block1/**/payouts.csv
+            /data/a_class_12/**/entries.csv
+            /data/a_class_12/**/races.csv
+            /data/a_class_12/**/payouts.csv
+            /data/a3_challenge/**/entries.csv
+            /data/a3_challenge/**/races.csv
+            /data/a3_challenge/**/payouts.csv
+            /data/rider_condition_2026_backfill/**/entries.csv
+            /data/rider_condition_2026_backfill/**/races.csv
+            /data/rider_condition_2026_backfill/**/payouts.csv
+            /data/rider_condition_gap_2026/**/entries.csv
+            /data/rider_condition_gap_2026/**/races.csv
+            /data/rider_condition_gap_2026/**/payouts.csv
+            /data/grade_races/g1g2/*2025*.zip
+            /data/grade_races/g3/2025/*.zip
+            /data/grade_races/g3/2026_h1/*.zip
+            /data/grade_races/g3/2026_h2/*.zip
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install numpy scipy scikit-learn requests beautifulsoup4 lxml
+      - run: python -m py_compile research/capital_simulation/outcome_learning.py
+      - run: python research/capital_simulation/outcome_learning.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: capital-outcome-learning-phase12
+          path: capital-outcome-learning-results/summary.json
+          if-no-files-found: warn
