@@ -15,7 +15,18 @@ def api():
 def root():return "https://api.github.com/repos/"+os.environ["GH_REPO"]
 def pages(s,url):
     for n in range(1,101):
-        r=s.get(url,params={"per_page":100,"page":n},timeout=60);r.raise_for_status()
+        for attempt in range(4):
+            try:
+                r=s.get(url,params={"per_page":100,"page":n},timeout=(20,60));r.raise_for_status()
+                break
+            except (requests.Timeout,requests.ConnectionError,requests.HTTPError) as e:
+                response=getattr(e,"response",None)
+                if response is not None and response.status_code not in (408,429,500,502,503,504):raise
+                if attempt==3:raise
+                delay=15*(2**attempt)
+                if response is not None and response.headers.get("Retry-After","").isdigit():
+                    delay=max(delay,int(response.headers["Retry-After"]))
+                time.sleep(delay)
         items=r.json()
         yield from items
         if len(items)<100:return
@@ -31,17 +42,48 @@ def release(s,key):
 def assets(s,rel):
     return {a["name"]:a for a in pages(s,root()+"/releases/"+str(rel["id"])+"/assets")}
 def read(s,a):
-    r=s.get(root()+"/releases/assets/"+str(a["id"]),headers={"Accept":"application/octet-stream"},timeout=120);r.raise_for_status()
-    b=r.content
-    if a.get("digest") and a["digest"]!="sha256:"+sha(b):raise ValueError("asset digest mismatch")
-    return b
+    url=root()+"/releases/assets/"+str(a["id"])
+    for attempt in range(5):
+        try:
+            r=s.get(url,headers={"Accept":"application/octet-stream"},timeout=(20,120))
+            r.raise_for_status()
+            b=r.content
+            if a.get("digest") and a["digest"]!="sha256:"+sha(b):
+                raise ValueError("asset digest mismatch")
+            return b
+        except (requests.Timeout,requests.ConnectionError,requests.exceptions.ChunkedEncodingError,requests.HTTPError) as e:
+            response=getattr(e,"response",None)
+            if response is not None and response.status_code not in (408,429,500,502,503,504):raise
+            if attempt==4:raise
+            delay=15*(2**attempt)
+            if response is not None:
+                retry_after=response.headers.get("Retry-After","")
+                if retry_after.isdigit():delay=max(delay,int(retry_after))
+            print("GitHub asset read retry",a["id"],attempt+1,type(e).__name__,flush=True)
+            time.sleep(delay)
 def upload(s,rel,p):
-    with p.open("rb") as f:
-        r=s.post(rel["upload_url"].split("{")[0],params={"name":p.name},headers={"Content-Type":"application/octet-stream"},data=f,timeout=120)
-    r.raise_for_status()
-    asset=r.json()
-    if sha(read(s,asset))!=sha(p.read_bytes()):raise ValueError("upload readback mismatch")
-    return asset
+    expected=sha(p.read_bytes())
+    # Never blindly re-POST after an ambiguous upload result; reconcile by name.
+    for attempt in range(3):
+        try:
+            with p.open("rb") as f:
+                r=s.post(rel["upload_url"].split("{")[0],params={"name":p.name},headers={"Content-Type":"application/octet-stream"},data=f,timeout=(20,120))
+            r.raise_for_status()
+            asset=r.json()
+        except (requests.Timeout,requests.ConnectionError,requests.HTTPError) as e:
+            response=getattr(e,"response",None)
+            if response is not None and response.status_code not in (408,422,429,500,502,503,504):raise
+            asset=assets(s,rel).get(p.name)
+            if asset is None:
+                if attempt==2:raise
+                delay=15*(2**attempt)
+                if response is not None and response.headers.get("Retry-After","").isdigit():
+                    delay=max(delay,int(response.headers["Retry-After"]))
+                print("GitHub upload retry",attempt+1,type(e).__name__,flush=True)
+                time.sleep(delay)
+                continue
+        if sha(read(s,asset))!=expected:raise ValueError("upload readback mismatch")
+        return asset
 def dump(p,obj):p.write_text(json.dumps(obj,ensure_ascii=False,indent=2),encoding="utf-8")
 def encode(records,p,cert,tmp):
     plain=tmp/"plain.jsonl.gz"
