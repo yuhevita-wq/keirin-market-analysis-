@@ -52,7 +52,7 @@ def rows(year,stats):
                 if len(kt)!=len(ku)*6 or not np.all(np.bincount(ix,minlength=len(ku))==6):raise ValueError()
                 y=(kt.index("-".join(map(str,finish))),ku.index("=".join(map(str,sorted(finish)))))
                 n=len({v for k in kt for v in k.split("-")})
-                if len(ku)!=math.comb(n,3):raise ValueError()
+                if len(ku)!=math.comb(n,3) or len(ku)<max(POINTS):raise ValueError()
                 t=str(a.get("race_type",""))
                 if re.search("ガールズ|女子|L級",t):raise ValueError()
             except (KeyError,ValueError,IndexError,TypeError):
@@ -132,7 +132,7 @@ def ledger(pred,threshold,k,market):
         byday[day].sort(key=lambda x:(-x[0],x[1]))
     return byday,mix
 
-def simulate(books,first,last,initial):
+def simulate(books,first,last,initial,k):
     # All purchases on one day reserve cash before any same-day payout.
     # No fabricated intraday chronological order or recycling of unsettled cash.
     cash=initial;peak=initial;dd=0;mincash=initial;stake=paid=hits=nr=0
@@ -147,18 +147,18 @@ def simulate(books,first,last,initial):
         peak=max(peak,cash);dd=max(dd,peak-cash)
         if cash>=TARGET:
             status="reached";reach=(day-first).days+1;break
-        if cash<200:
+        if cash<k*100:
             status="below_minimum";break
         day+=timedelta(days=1)
     return dict(status=status,ending=cash,stake=stake,payout=paid,races=nr,hits=hits,
                 max_drawdown=dd,min_unsettled_cash=mincash,days_to_target=reach)
 
-def assess(books,first,last,initial):
+def assess(books,first,last,initial,k):
     days=[];d=first
     while d+timedelta(days=HORIZON-1)<=last:
         days.append(d);d+=timedelta(days=7)
     if not days:raise ValueError("no complete evaluation windows")
-    sims=[simulate(books,d,d+timedelta(days=HORIZON-1),initial) for d in days]
+    sims=[simulate(books,d,d+timedelta(days=HORIZON-1),initial,k) for d in days]
     reached=[s for s in sims if s["status"]=="reached"]
     return {"windows":len(sims),"overlap_warning":True,
             "target_rate":len(reached)/len(sims),
@@ -167,7 +167,7 @@ def assess(books,first,last,initial):
             "median_drawdown":float(np.median([s["max_drawdown"] for s in sims])),
             "median_races":float(np.median([s["races"] for s in sims])),
             "median_days_to_target":float(np.median([s["days_to_target"] for s in reached])) if reached else None,
-            "continuous":simulate(books,first,last,initial)}
+            "continuous":simulate(books,first,last,initial,k)}
 
 def main():
     OUT.mkdir(parents=True,exist_ok=True)
@@ -181,7 +181,7 @@ def main():
             for t in THRESH:
                 for m in ("auto",*M):
                     books,mix=ledger(val,t,k,m)
-                    a=assess(books,date(2025,1,1),date(2025,12,31),initial)
+                    a=assess(books,date(2025,1,1),date(2025,12,31),initial,k)
                     grid.append(dict(k=k,threshold=t,market=m,metrics=a,mix=dict(mix)))
         # Rank by target rate, then fewer ruined paths, then median cash.
         def rank(x):
@@ -189,7 +189,7 @@ def main():
             return (a["target_rate"],-a["below_minimum_rate"],a["median_ending"],-a["median_drawdown"])
         selected=max(grid,key=rank)
         books,mix=ledger(test,selected["threshold"],selected["k"],selected["market"])
-        hold=assess(books,date(2026,1,1),date(2026,6,30),initial)
+        hold=assess(books,date(2026,1,1),date(2026,6,30),initial,selected["k"])
         # No-bet is a meaningful safety benchmark; no positive evidence if it wins.
         results[str(initial)]={"selected_2025":selected,"validation_grid":grid,
           "frozen_2026_h1":hold,"test_market_mix":dict(mix),
