@@ -60,7 +60,7 @@ def join(rows):
                         O=np.column_stack([z/5,(z/5)**2,d,d*d/5,z*d/5,(lp-lp.max())/5])
                         # Fit scaling on train later. Include market interactions
                         # with structural evidence; no actual payout in input.
-                        A=X.astype(np.float64)
+                        A=X.astype(np.float32,copy=False)
                         new.append((keys,price,q,y,i,O,A))
                     cx,_=context(card);out.append((day,dt,rid,cx,new));audit["matched"]+=1
                 except (KeyError,ValueError,TypeError):audit["invalid"]+=1
@@ -101,6 +101,7 @@ def fit(rows):
             opt=minimize(loss,np.zeros(dim),jac=True,method="L-BFGS-B",options={"maxiter":60,"ftol":1e-8})
             if not np.isfinite(opt.fun):raise RuntimeError("nonfinite optimizer")
             models[(m,mode)]=(opt.x,scale)
+            del batches
             print("PARI_FIT",m,mode,n,float(opt.fun),bool(opt.success),str(opt.message),flush=True)
     return models
 def predict(fs,m,mode,models):
