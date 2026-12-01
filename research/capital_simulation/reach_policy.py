@@ -186,20 +186,19 @@ def portfolios(r,models):
                 gs=(k[:anchor],) if m in ORDERED else itertools.combinations(k,anchor)
                 for a in gs:groups.setdefault((f"anchor{anchor}",a),[]).append(i)
         pool={}
+        group_arrays=[(f,np.asarray(ix)) for (f,_),ix in groups.items() if len(ix)>=min(POINTS)]
         for mode in range(pred.shape[1]):
-            for k in POINTS:
-                for fam in ("free","anchor1","anchor2"):
-                    best=None;bestids=None
-                    for (f,_),ix in groups.items():
-                        if f!=fam or len(ix)<k:continue
-                        ix=np.asarray(ix)
-                        ids=ix[np.lexsort((ix,-pred[ix,1],-pred[ix,mode]))[:k]]
-                        value=(float(pred[ids,mode].mean()),float(pred[ids,1].mean()))
-                        if best is None or value>best:best=value;bestids=ids
-                    if bestids is None:continue
-                    z=tuple(sorted(map(int,bestids)))
-                    if z in pool:continue
-                    pool[z]=(fam,mode)
+            winners={}
+            for f,ix in group_arrays:
+                ordered=ix[np.lexsort((ix,-pred[ix,1],-pred[ix,mode]))[:max(POINTS)]]
+                for k in POINTS:
+                    if len(ordered)<k:continue
+                    ids=ordered[:k]
+                    value=(float(pred[ids,mode].sum()),float(pred[ids,1].sum()))
+                    a=(f,k)
+                    if a not in winners or value>winners[a][0]:winners[a]=(value,tuple(sorted(map(int,ids))))
+            for (f,k),(_,z) in winners.items():
+                if z not in pool:pool[z]=(f,mode)
         for ids,(fam,mode) in pool.items():
             ix=np.array(ids);f=np.r_[X[ix].mean(axis=0),pred[ix].mean(axis=0),pred[ix].max(axis=0),len(ids),int(fam[-1]) if fam!="free" else 0,mode].astype(np.float32)
             yield m,len(ids),f,int(y[ix].sum()),fam,tuple(keys[i] for i in ids)
@@ -225,7 +224,7 @@ def actions(r,models,trees):
         # using the already trained ticket prediction and stable ticket order.
         best={}
         for j,(k,x,y,fam,keys) in enumerate(ls):
-            g=(m,k,int(leaves[j]));score=float(pred[j,0])+float(x[-15])*1e-6 if len(x)>=15 else float(pred[j,0])
+            g=(m,k,int(leaves[j]));score=float(pred[j,0])
             if g not in best or score>best[g][0]:best[g]=(score,y,fam,keys)
         for g,(s,y,fam,keys) in best.items():out.append((g,y,fam,keys))
     return out
@@ -314,7 +313,6 @@ def main():
             starts=[];d=first
             while d+timedelta(days=H-1)<=last:starts.append(d);d+=timedelta(days=7)
             sims=[sim(by,groups,V,Q,d,H,initial) for d in starts]
-            separate=[sim(by,groups,V,Q,d,H,initial) for d in starts[::13]]
             # Use explicit non-overlapping 90-day windows, including Jan and Apr 1.
             separate=[];d=first
             while d+timedelta(days=H-1)<=last:separate.append(sim(by,groups,V,Q,d,H,initial));d+=timedelta(days=H)
