@@ -1,0 +1,56 @@
+name: Capital structure return phase 4
+on:
+  push:
+    branches: [capital-simulation-20261201]
+    paths: ['.github/workflows/capital-structure-return-phase4.yml','research/capital_simulation/structure_return.py']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  matched:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      PYTHONUNBUFFERED: '1'
+      OPENBLAS_NUM_THREADS: '1'
+      OMP_NUM_THREADS: '1'
+      MKL_NUM_THREADS: '1'
+      PYTHONPATH: '.'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          filter: blob:none
+          sparse-checkout: |
+            /research/capital_simulation/
+            /research/deletion_ai/
+            /odds_market/
+            /data/odds_only/odds_2025.jsonl.gz
+            /data/odds_only/odds_2026.jsonl.gz
+            /data/audits/odds_only_export.json
+            /data/result_universe_v2/combined/results_2025.jsonl.gz
+            /data/result_universe_v2/combined/results_2026.jsonl.gz
+            /data/2025/**/entries.csv
+            /data/2025/**/races.csv
+            /data/2026_h1/**/entries.csv
+            /data/2026_h1/**/races.csv
+            /data/a_class_12/**/entries.csv
+            /data/a_class_12/**/races.csv
+            /data/a3_challenge/**/entries.csv
+            /data/a3_challenge/**/races.csv
+            /data/rider_condition_2026_backfill/**/entries.csv
+            /data/rider_condition_2026_backfill/**/races.csv
+            /data/rider_condition_gap_2026/**/entries.csv
+            /data/rider_condition_gap_2026/**/races.csv
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install numpy scikit-learn requests beautifulsoup4 lxml
+      - run: python -m py_compile research/capital_simulation/structure_return.py
+      - run: python research/capital_simulation/structure_return.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: capital-structure-return-phase4
+          path: capital-structure-results/summary.json
+          if-no-files-found: warn
