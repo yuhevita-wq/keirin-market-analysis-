@@ -1,0 +1,40 @@
+name: Race type contextual learning
+on:
+  push:
+    branches: [research/race-type-policy-20261202]
+    paths:
+      - 'research/race_type_policy_20261202/train.py'
+      - '.github/workflows/race-type-policy-20261202.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  train:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      OMP_NUM_THREADS: '2'
+      OPENBLAS_NUM_THREADS: '2'
+      MKL_NUM_THREADS: '2'
+      PYTHONUNBUFFERED: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: research/race_type_policy_20261202
+          sparse-checkout-cone-mode: true
+          fetch-depth: 1
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install numpy==2.2.6 pandas==2.2.3 scikit-learn==1.6.1 joblib==1.4.2
+      - name: Train and evaluate chronological splits
+        run: python -u research/race_type_policy_20261202/train.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: race-type-policy-results
+          path: |
+            race_type_policy_output/*.json
+            race_type_policy_output/*.csv
+            race_type_policy_output/*.joblib
+          if-no-files-found: warn
