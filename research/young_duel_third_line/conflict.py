@@ -75,6 +75,16 @@ def hist_features(r,hist,duohist):
             for j,key in enumerate(('back','start','top3','win','escape','makuri','other_head_back','other_head_top3','third_win','both_heads_out')):
                 a=[v[j] for v in z if np.isfinite(v[j])]
                 f[f'h{i}_{win}_{key}']=float(np.mean(a)) if a else np.nan
+    for i in (0,1):
+        rows=list(histories[i])[-60:]
+        # Learn response to an aggressive opposing leader using historical pre-race rates.
+        for cut in (.35,.55):
+            z=[v for v in rows if np.isfinite(v[10]) and v[10]>=cut]
+            tag=f'h{i}_opp_pressure_{int(cut*100)}'
+            f[tag+'_n']=len(z)
+            for j,key in ((0,'back'),(2,'top3'),(3,'win'),(6,'other_back'),(8,'third_win'),(9,'both_out')):
+                vals=[v[j] for v in z if np.isfinite(v[j])]
+                f[tag+'_'+key]=float(np.mean(vals)) if vals else np.nan
     a,b=[valid_id(r['riders'][n]) for n in heads[:2]]
     key=tuple(sorted((a,b))) if a and b and a!=b else None
     z=list(duohist.get(key,()))[-30:] if key else []
@@ -95,7 +105,7 @@ def update_history(r,rec,hist,duohist):
         valid_s=any('S' in (rec.get((r['id'],str(m)),(('','',''),''))[0][1].upper()) for m in r['riders'])
         other=heads[1-i] if i<2 else None
         o=rec.get((r['id'],str(other))) if other else None
-        hist[k].append((int('B' in sb.upper()) if valid_sb else np.nan,int('S' in sb.upper()) if valid_s else np.nan,int(n in actual),int(n==actual[0]),int(wm=='逃'),int(wm=='捲'),int('B' in o[0][1].upper()) if o and valid_sb else np.nan,int(other in actual) if other else np.nan,r['win'],both))
+        hist[k].append((int('B' in sb.upper()) if valid_sb else np.nan,int('S' in sb.upper()) if valid_s else np.nan,int(n in actual),int(n==actual[0]),int(wm=='逃'),int(wm=='捲'),int('B' in o[0][1].upper()) if o and valid_sb else np.nan,int(other in actual) if other else np.nan,r['win'],both,basic(r,other)['b_count_per_start'] if other is not None else np.nan))
     a,b=[valid_id(r['riders'][n]) for n in heads[:2]]
     if a and b and a!=b:duohist[tuple(sorted((a,b)))].append((r['win'],both,float(r['evidence']) if r['evidence'] is not None else np.nan))
 def collision(r):
