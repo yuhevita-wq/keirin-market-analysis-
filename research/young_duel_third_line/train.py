@@ -139,9 +139,13 @@ def main():
         er=[r for r in rr if r['evidence'] is not None]
         evidence={'comments_available':len(er),'explicit_word_matches':sum(r['evidence'] for r in er),'examples':[{'race_id':r['id'],'comments':r['comments'],'third_win':r['win']} for r in er if r['evidence']][:50]}
         if evidence_model is not None and er:evidence['metrics']=scores([r['evidence'] for r in er],evidence_model.predict_proba(frame([fs[r['id']] for r in er],cols))[:,1])
+        evidence['joint_counts_by_age']={}
+        for limit in (23,25,28,30,35,100):
+            sub=[r for r in er if max(num(r['riders'][l[0]].get('age')) for l in r['lines'][:2])<=limit]
+            evidence['joint_counts_by_age'][str(limit)]={'n':len(sub),'explicit_duel_words':sum(r['evidence'] for r in sub),'explicit_duel_words_and_third_win':sum(r['evidence']*r['win'] for r in sub),'third_win':sum(r['win'] for r in sub)}
         report['duel_evidence'][s]=evidence
         w=[r for r in rr if r['win']]
-        report['finish_shapes'][s]={'n':len(w),'counts':dict(collections.Counter(shape(r,r['order']) for r in w)),'accident_wins':sum(r['accident'] for r in w)}
+        report['finish_shapes'][s]={'n':len(w),'counts':dict(collections.Counter(shape(r,r['order']) for r in w)),'accident_wins':sum(r['accident'] for r in w),'explicit_duel_word_wins':dict(collections.Counter(shape(r,r['order']) for r in w if r['evidence']==1)),'age_25_or_younger_wins':dict(collections.Counter(shape(r,r['order']) for r in w if max(num(r['riders'][l[0]].get('age')) for l in r['lines'][:2])<=25))}
     models=[]; stagecols=[]
     for stage in range(3):
         xx=[]; yy=[]
@@ -151,25 +155,33 @@ def main():
             for n in options(r,prev):
                 xx.append(candidate(r,n,prev,fs[r['id']]));yy.append(int(n==r['order'][stage]))
         f=frame(xx); cc=list(f.columns);models.append(fit(f,yy));stagecols.append(cc)
-    def prob(r,prev):
-        ns=options(r,prev); j=len(prev)
-        if len(ns)==1:return [(ns[0],1.)]
-        v=models[j].predict_proba(frame([candidate(r,n,prev,fs[r['id']]) for n in ns],stagecols[j]))[:,1]
-        v=np.clip(v,1e-8,1-1e-8); v=v/(1-v);v=v/v.sum()
-        return list(zip(ns,v))
+    def extend(r,paths,stage):
+        rows=[]; groups=[]
+        for prev,weight in paths:
+            ns=options(r,prev)
+            start=len(rows)
+            rows.extend(candidate(r,n,prev,fs[r['id']]) for n in ns)
+            groups.append((prev,weight,ns,start))
+        v=models[stage].predict_proba(frame(rows,stagecols[stage]))[:,1]
+        v=np.clip(v,1e-8,1-1e-8); v=v/(1-v)
+        out=[]
+        for prev,weight,ns,start in groups:
+            w=v[start:start+len(ns)]; w=w/w.sum()
+            out.extend((prev+(n,),weight*float(p)) for n,p in zip(ns,w))
+        return out
     # Stage probability conditioned on third-line victory; enumerate without replacement.
     for s in ('validation','test'):
         rr=[r for r in groups[s] if r['win']]
         counters=collections.Counter(); logloss=[]; predictions=[]
         for r in rr:
-            a=prob(r,[])
-            ab=[((n,m),v*w) for n,v in a for m,w in prob(r,[n])]
-            abc=[((n,m,k),v*w) for (n,m),v in ab for k,w in prob(r,[n,m])]
+            a=extend(r,[((),1.)],0)
+            ab=extend(r,a,1)
+            abc=extend(r,ab,2)
             abc.sort(key=lambda z:-z[1]); actual=tuple(r['order'])
             d=dict(abc);logloss.append(-np.log(max(d[actual],1e-12)))
             for k in (1,3,5,10):counters[k]+=int(actual in [t for t,p in abc[:k]])
             predictions.append({'race_id':r['id'],'date':r['date'],'actual':shape(r,actual),'predicted':shape(r,abc[0][0]),'p_actual':d[actual]})
-        report['finish_shapes'][s]['conditional_order_topk_accuracy']={str(k):v/len(rr) for k,v in counters.items()} if rr else {}
+        report['finish_shapes'][s]['conditional_order_topk_accuracy']={str(k):counters[k]/len(rr) for k in (1,3,5,10)} if rr else {}
         report['finish_shapes'][s]['conditional_logloss']=float(np.mean(logloss)) if rr else None
         pd.DataFrame(predictions).to_csv(OUT/f'{s}_conditional_predictions.csv',index=False)
     joblib.dump({'win':win,'columns':cols,'conditional':models,'conditional_columns':stagecols,'weak_evidence':evidence_model},OUT/'models.joblib')
