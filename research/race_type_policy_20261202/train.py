@@ -210,8 +210,8 @@ def fit():
     # Fit separate action-value regressions. Rewards use realized payouts only as labels.
     # Equal unit stake per race objective makes differing ticket counts comparable.
     D=pd.DataFrame(desc)
-    features=["field","score_std","score_gap","line_count","race_no"]+[m+s for m in names for s in ("_win_max","_trio_max")]
-    full=features+["group","grade","cl","stage","exact_type"]
+    features=["field","score_std","score_gap","line_count","race_no"]+[m+s for m in names if not m.startswith("context_") for s in ("_win_max","_trio_max")]
+    full=features+[m+s for m in names if m.startswith("context_") for s in ("_win_max","_trio_max")]+["group","grade","cl","stage","exact_type"]
     predictions_policy={}; policy_models={}
     for label,cols in (("no_context",features),("context",full)):
         X,known=matrix(D,cols,tr)
