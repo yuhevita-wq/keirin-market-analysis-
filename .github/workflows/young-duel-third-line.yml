@@ -1,0 +1,55 @@
+name: Young duel and third-line outcome research
+on:
+  push:
+    branches: ['research/young-duel-third-line-20261202']
+    paths:
+      - 'research/young_duel_third_line/**'
+      - '.github/workflows/young-duel-third-line.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: young-duel-third-line
+  cancel-in-progress: false
+jobs:
+  train:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      OMP_NUM_THREADS: '2'
+      OPENBLAS_NUM_THREADS: '2'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          filter: blob:none
+          sparse-checkout: |
+            data/2025/s_class_f1_all_parts
+            data/2025/s_class_yosen
+            data/2026_h1/s_class_f1_all
+            data/2026_h1/s_class_yosen
+            data/2026_future_block1/s_class_f1_20260701_20260830
+            data/a_class_12
+            data/a3_challenge
+            data/grade_races/g1g2
+            data/grade_races/g3/2025
+            data/grade_races/g3/2026_h1
+            data/rider_condition_2026_backfill
+            data/rider_condition_gap_2026
+            research/rider_condition_2026_backfill
+            research/young_duel_third_line
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install reproducible dependencies
+        run: pip install numpy==2.2.6 pandas==2.2.3 scikit-learn==1.6.1 joblib==1.4.2
+      - name: Validate and train
+        run: |
+          python -m py_compile research/young_duel_third_line/train.py
+          python -u research/young_duel_third_line/train.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: young-duel-third-line-results
+          path: artifacts/young_duel_third_line/
+          if-no-files-found: warn
