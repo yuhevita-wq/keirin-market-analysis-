@@ -122,6 +122,32 @@ def archive(items):
     for b,book in found[rid].items():counts[b+"_quoted"]+=bool(book)
   print("ARCHIVE",m,dict(counts),flush=True)
  return found,dict(counts)
+def final_books(items):
+ import urllib.request, hashlib, shutil
+ ref="6a7d78e88b344c95c6b39b46caffea5c06819895"
+ ids={v["r"]["rid"]:v for v in items};out={};cov=Counter()
+ for year in sorted({v["r"]["date"][:4] for v in items}):
+  if int(year)>2026:continue
+  path=O/("final-odds-"+year+".gz")
+  url=f"https://raw.githubusercontent.com/yuhevita-wq/keirin-market-analysis-/{ref}/data/odds_only/odds_{year}.jsonl.gz"
+  with urllib.request.urlopen(url,timeout=180) as a,path.open("wb") as b:shutil.copyfileobj(a,b)
+  print("FINAL_ODDS_SOURCE",year,hashlib.sha256(path.read_bytes()).hexdigest(),flush=True)
+  with gzip.open(path,"rt") as f:
+   for line in f:
+    row=json.loads(line);rid=str(row["race_id"])
+    if rid not in ids:continue
+    if rid in out:raise ValueError("duplicate final odds race")
+    cars=sorted(ids[rid]["r"]["es"]);out[rid]={}
+    for label,b in (("3連単","3rentan"),("3連複","3renpuku")):
+     ordered=src.BETS[b][1];q={}
+     for k,v in row["odds"].get(label,{}).items():
+      t=tuple(map(int,re.findall(r"[1-9]",k)))
+      if len(t)==3 and len(set(t))==3 and set(t)<=set(cars) and isinstance(v,(int,float)) and math.isfinite(v) and v>=1:q[src.key(t,ordered)]=v
+     expected=math.perm(len(cars),3) if ordered else math.comb(len(cars),3)
+     if len(q)!=expected:cov[b+"_incomplete"]+=1;continue
+     out[rid][b]=q;cov[b+"_complete"]+=1
+  path.unlink()
+ return out,dict(cov)
 def describe(items):
  g=defaultdict(Counter)
  for v in items:
@@ -143,7 +169,7 @@ def main():
  best=min(valid,key=lambda k:valid[k]["joint_logloss"]);model=models[best];joblib.dump(model,O/"structural_model.joblib")
  # Refit the chosen structure on pre-2026 only. Separate model selection and price audit.
  model=fit(tr+va,len(model[1]),float(best.split(":")[1]));joblib.dump(model,O/"pre2026_model.joblib")
- books,cov=archive(te);ledger=[];proper=defaultdict(list)
+ books,cov=archive(te);finals,final_cov=final_books(te);ledger=[];final_ledger=[];proper=defaultdict(list)
  for v in te:
   r=v["r"];p=pred(v,model);mps=market_probs(v,p)
   proper[r["group"]].append(-math.log(max(p[v["y"]],1e-15)))
@@ -151,6 +177,9 @@ def main():
    if b not in r["payouts"]:continue
    book=books.get(r["rid"],{}).get(b,{})
    for t,prob in mp.items():
+    fq=finals.get(r["rid"],{}).get(b,{})
+    if t in fq:
+     final_ledger.append(dict(race=r["rid"],date=r["date"],group=r["group"],market=b,ticket="-".join(map(str,t)),probability=prob,odds=fq[t],expected_gross=prob*fq[t],actual_payout=r["payouts"][b].get(t,0),price_phase="final"))
     if t not in book:continue
     odds=book[t];ledger.append(dict(race=r["rid"],date=r["date"],group=r["group"],market=b,ticket="-".join(map(str,t)),probability=prob,odds=odds,expected_gross=prob*odds,actual_payout=r["payouts"][b].get(t,0)))
  # Descriptive calibration of expected vs realized gross, no purchase optimization on these dates.
@@ -163,7 +192,14 @@ def main():
   desc.append(dict(month=month,market=b,band=band,tickets=len(xs),races=len({x["race"] for x in xs}),mean_expected=float(np.mean([x["expected_gross"] for x in xs])),actual_gross=float(np.mean([x["actual_payout"] for x in xs]))/100))
  with gzip.open(O/"quote_validation.jsonl.gz","wt") as f:
   for x in ledger:f.write(json.dumps(x)+"\n")
- report={"scope":"Finals only; actual archived coverage; no public app change","splits":{"train":len(tr),"validation":len(va),"historical_2026":len(te)},"structure_by_group":{"train":describe(tr),"validation":describe(va),"historical_2026":describe(te)},"validation":valid,"selected":best,"test_joint_logloss":{k:float(np.mean(v)) for k,v in proper.items()},"odds_coverage":cov,"quoted_candidates":len(ledger),"expectation_diagnostics":desc,"limits":["Only archived pre-cutoff T-5 quotes for three markets; no wide/trifecta quote imputation","2026 dates reused in previous experiments; not independent prospective results","No 5% promotion assumed in gross calibration; point credits must be verified separately","No actionable profitability claim; no policy fitted to 2026 outcomes"]}
+ with gzip.open(O/"final_price_diagnostic.jsonl.gz","wt") as f:
+  for x in final_ledger:f.write(json.dumps(x)+"\n")
+ final_bins=defaultdict(list)
+ for x in final_ledger:
+  ev=x["expected_gross"];band="lt_0.5" if ev<.5 else "0.5_0.8" if ev<.8 else "0.8_1" if ev<1 else "1_1.25" if ev<1.25 else "ge_1.25"
+  final_bins[(x["market"],x["group"],band)].append(x)
+ final_desc=[dict(market=b,group=g,band=band,tickets=len(xs),races=len({x["race"] for x in xs}),mean_expected=float(np.mean([x["expected_gross"] for x in xs])),actual_gross=float(np.mean([x["actual_payout"] for x in xs]))/100) for (b,g,band),xs in sorted(final_bins.items())]
+ report={"final_odds_coverage":final_cov,"final_price_candidates":len(final_ledger),"final_price_diagnostics":final_desc,"scope":"Finals only; actual archived coverage; no public app change","splits":{"train":len(tr),"validation":len(va),"historical_2026":len(te)},"structure_by_group":{"train":describe(tr),"validation":describe(va),"historical_2026":describe(te)},"validation":valid,"selected":best,"test_joint_logloss":{k:float(np.mean(v)) for k,v in proper.items()},"odds_coverage":cov,"quoted_candidates":len(ledger),"expectation_diagnostics":desc,"limits":["Only archived pre-cutoff T-5 quotes for three markets; no wide/trifecta quote imputation","2026 dates reused in previous experiments; not independent prospective results","No 5% promotion assumed in gross calibration; point credits must be verified separately","No actionable profitability claim; no policy fitted to 2026 outcomes"]}
  (O/"report.json").write_text(json.dumps(report,ensure_ascii=False,indent=2))
- print("FINAL_STRUCTURAL_REPORT",json.dumps({k:v for k,v in report.items() if k not in ("expectation_diagnostics","structure_by_group")}),flush=True)
+ print("FINAL_STRUCTURAL_REPORT",json.dumps({k:v for k,v in report.items() if k not in ("expectation_diagnostics","structure_by_group","final_price_diagnostics")}),flush=True)
 if __name__=="__main__":main()
