@@ -1,4 +1,4 @@
-name: Finals only fresh learning v2
+name: Finals only fresh learning v2 distributed
 on:
   push:
     branches: [research/finals-only-20261203]
@@ -8,15 +8,15 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+env:
+  OMP_NUM_THREADS: '2'
+  OPENBLAS_NUM_THREADS: '2'
+  MKL_NUM_THREADS: '2'
+  PYTHONUNBUFFERED: '1'
 jobs:
-  research:
+  prepare:
     runs-on: ubuntu-latest
-    timeout-minutes: 300
-    env:
-      OMP_NUM_THREADS: '2'
-      OPENBLAS_NUM_THREADS: '2'
-      MKL_NUM_THREADS: '2'
-      PYTHONUNBUFFERED: '1'
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
         with:
@@ -27,11 +27,75 @@ jobs:
         with:
           python-version: '3.11'
       - run: pip install numpy==1.26.4 scipy==1.13.1 scikit-learn==1.5.2 joblib==1.4.2
-      - run: python -m py_compile research/finals_only_20261203/train.py research/finals_only_20261203/research_v2.py
-      - run: python -u research/finals_only_20261203/research_v2.py
+      - run: python -m py_compile research/finals_only_20261203/*.py
+      - run: python -u research/finals_only_20261203/distributed_v2.py prepare
+      - uses: actions/upload-artifact@v4
+        with:
+          name: finals-prepared
+          path: finals_prepared/
+          compression-level: 0
+          overwrite: true
+          if-no-files-found: error
+  search:
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        config: ["00","01","02","03","04","05","06","07","08","09","10","11","12","13","14","15","16","17","18"]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: research/finals_only_20261203
+          fetch-depth: 1
+          lfs: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install numpy==1.26.4 scipy==1.13.1 scikit-learn==1.5.2 joblib==1.4.2
+      - uses: actions/download-artifact@v4
+        with:
+          name: finals-prepared
+          path: finals_prepared
+      - run: python -u research/finals_only_20261203/distributed_v2.py search --config ${{ matrix.config }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: config-${{ matrix.config }}
+          path: finals_search/config-${{ matrix.config }}/
+          compression-level: 0
+          overwrite: true
+          if-no-files-found: warn
+  finish:
+    needs: [prepare, search]
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: research/finals_only_20261203
+          fetch-depth: 1
+          lfs: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install numpy==1.26.4 scipy==1.13.1 scikit-learn==1.5.2 joblib==1.4.2
+      - uses: actions/download-artifact@v4
+        with:
+          name: finals-prepared
+          path: finals_prepared
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: config-*
+          path: finals_search
+          merge-multiple: false
+      - run: python -u research/finals_only_20261203/distributed_v2.py finish
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: finals-only-v2-research
           path: finals_output_v2/
+          overwrite: true
           if-no-files-found: warn
