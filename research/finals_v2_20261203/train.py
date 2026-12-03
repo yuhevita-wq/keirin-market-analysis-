@@ -164,8 +164,8 @@ def predict(v,spec,models):
  p=np.asarray(probs);orders=np.asarray(orders)
  assert abs(p.sum()-1)<1e-8
  return orders,p
-def metrics(items,spec,models):
- acc=np.zeros(3);nll=np.zeros(3);by=defaultdict(list)
+def metrics(items,spec,models,books=None):
+ acc=np.zeros(3);nll=np.zeros(3);by=defaultdict(list);market_nll=[];bins=defaultdict(lambda:[0,0.,0.])
  for v in items:
   o,p=predict(v,spec,models);t=v["truth"];vals=[]
   for j in (1,2,3):
@@ -174,7 +174,15 @@ def metrics(items,spec,models):
    pr=q[t[:j]];loss=-math.log(max(pr,1e-15));nll[j-1]+=loss;vals.append(loss)
    acc[j-1]+=max(q,key=q.get)==t[:j]
   by[v["r"]["group"]].append(vals)
- return dict(races=len(items),nll=(nll/len(items)).tolist(),accuracy=(acc/len(items)).tolist(),by_group={g:{"races":len(a),"nll":np.mean(a,axis=0).tolist()} for g,a in by.items()})
+  if books:
+   prices=books.get(v["r"]["rid"],{}).get("3rentan",{})
+   if prices:
+    win=tuple(v["cars"][i] for i in t);market_nll.append(-math.log((1/prices[win])/sum(1/u for u in prices.values())))
+    for order,prob in zip(o,p):
+     k=tuple(v["cars"][int(i)] for i in order);ev=prob*prices[k];paid=v["r"]["payouts"]["3rentan"].get(k,0)/100
+     band="lt50" if ev<.5 else "50_80" if ev<.8 else "80_100" if ev<1 else "100_125" if ev<1.25 else "ge125"
+     b=bins[band];b[0]+=1;b[1]+=float(ev);b[2]+=paid
+ return dict(races=len(items),nll=(nll/len(items)).tolist(),accuracy=(acc/len(items)).tolist(),by_group={g:{"races":len(a),"nll":np.mean(a,axis=0).tolist()} for g,a in by.items()},final_market_races=len(market_nll),final_market_nll=float(np.mean(market_nll)) if market_nll else None,final_price_diagnostics={k:{"tickets":a[0],"expected_gross":a[1]/a[0],"realized_gross":a[2]/a[0]} for k,a in bins.items()})
 def expand_market(v,orders,p):
  out={b:defaultdict(float) for b in BETS}
  for a,w in zip(orders,p):
@@ -286,12 +294,14 @@ def main():
  specs=[(m,"conditional",p) for m in ("card","line","context") for p in (.03,.1,.3)]+[(m,"tree",p) for m in ("card","line","context") for p in (1,2)]
  report={"aim":"joint ordered podium, learn line contribution, separate market price diagnostics","folds":[],"specs":[list(s) for s in specs]}
  all_scores=defaultdict(list)
+ dev_books,dev_cov=final_books({v["r"]["rid"]:v for v in past if v["r"]["date"]>="2024-01-01"},{"2024","2025"})
+ report["development_final_odds_coverage"]=dev_cov
  for start,end in FOLD_BOUNDARIES:
   tr=[v for v in past if v["r"]["date"]<start];va=[v for v in past if start<=v["r"]["date"]<end]
   if min(len(tr),len(va))<100:raise RuntimeError("insufficient fold "+start)
   fold={"train":len(tr),"validation":len(va),"start":start,"end":end,"scores":{}}
   for s in specs:
-   k="|".join(map(str,s));m=fit(tr,s);met=metrics(va,s,m);fold["scores"][k]=met;all_scores[k].append((len(va),met["nll"][2]));print("FOLD",start,k,json.dumps(met),flush=True)
+   k="|".join(map(str,s));m=fit(tr,s);met=metrics(va,s,m,dev_books);fold["scores"][k]=met;all_scores[k].append((len(va),met["nll"][2]));print("FOLD",start,k,json.dumps(met),flush=True)
   report["folds"].append(fold);(O/"development.json").write_text(json.dumps(report,ensure_ascii=False,indent=2))
  weighted={k:sum(n*l for n,l in z)/sum(n for n,l in z) for k,z in all_scores.items()}
  chosen=min(specs,key=lambda s:weighted["|".join(map(str,s))])
@@ -304,7 +314,8 @@ def main():
  books,cov=final_books({v["r"]["rid"]:v for v in test},{v["r"]["date"][:4] for v in test})
  timed,timed_cov=timed_books(test);report["timed_odds_coverage"]=timed_cov
  report["final_odds_coverage"]=cov;report["market_diagnostics"]=market_audit(test,chosen,model,books,timed)
- report["status"]="final_price_diagnostic_only_no_timed_3rentan_odds"
+ report["status"]="partial_price_validation_no_timed_3rentan_odds"
+ report["timed_archive_status"]="available_partial" if timed else "BLOCKED_NO_VERIFIED_TIMED_QUOTES"
  report["limitations"]=["Archived cards obtained retrospectively; original pre-deadline state not certified","2026 repeatedly inspected in earlier research, not independent prospective test","Wide and 2-car markets get model probabilities, no fabricated price","Point rebate shown only as separate sensitivity, not verified historical cash","No profit policy fit or claim of profitable future bets"]
  (O/"report.json").write_text(json.dumps(report,ensure_ascii=False,indent=2))
  print("FINAL_V2",json.dumps({k:v for k,v in report.items() if k!="folds"},ensure_ascii=False),flush=True)
