@@ -204,24 +204,74 @@ def final_books(ids,years):
      result[rid][b]=q;coverage[b+"_complete"]+=1
   p.unlink()
  return result,dict(coverage)
-def market_audit(items,spec,models,books):
+def timed_books(items):
+ from datetime import datetime,timedelta
+ manifest=json.loads(Path(__file__).with_name("timed_manifest.json").read_text())
+ ids={v["r"]["rid"]:v for v in items};days={v["r"]["date"] for v in items};out={};coverage=Counter()
+ assets=[a for a in manifest if a["name"][:10] in days];coverage["archive_days_matching_final_dates"]=len(assets)
+ for asset in assets:
+  proc=subprocess.run(["gh","api",f"repos/{REPO}/releases/assets/{asset['id']}","-H","Accept: application/octet-stream"],capture_output=True,timeout=90)
+  if proc.returncode or not proc.stdout.startswith(b"\x1f\x8b"):
+   coverage["asset_access_failed"]+=1
+   if coverage["assets_verified"]==0 and coverage["asset_access_failed"]>=3:
+    coverage["asset_access_blocked"]=1;break
+   continue
+  blob=proc.stdout;digest=hashlib.sha256(blob).hexdigest()
+  if len(blob)!=asset["size"] or (asset.get("sha256") and asset["sha256"]!="sha256:"+digest):
+   coverage["asset_integrity_failed"]+=1;continue
+  coverage["assets_verified"]+=1
+  for rec in json.loads(gzip.decompress(blob)).values():
+   match=re.search(r"/racedetail/(\d{16})/",rec.get("official_url") or "")
+   if not match or match[1] not in ids:continue
+   rid=match[1];v=ids[rid]
+   if rec.get("race_date")!=v["r"]["date"] or sorted(rec.get("cars",[]))!=v["cars"]:
+    coverage["race_identity_mismatch"]+=1;continue
+   if rid in out:raise ValueError("duplicate timed quote race")
+   off=rec.get("official",{});d=off.get("deadline")
+   if not d:continue
+   deadline=datetime.fromisoformat(d)
+   if deadline.tzinfo is None:continue
+   target=deadline-timedelta(minutes=5);out[rid]={};coverage["race_matched"]+=1
+   for pool,b in (("umatan","2shatan"),("umaren","2shafuku"),("trio","3renpuku")):
+    frames=defaultdict(list)
+    for frame in rec.get("pools",{}).get(pool,{}).get("frames",[]):
+     label=frame.get("label","")
+     if frame.get("final") or not re.fullmatch(r"\d{2}:\d{2}",label):continue
+     h,m=map(int,label.split(":"))
+     if h>23 or m>59:continue
+     dt=deadline.replace(hour=h,minute=m,second=0,microsecond=0)
+     if 0<=(target-dt).total_seconds()<=120:frames[dt].append(frame.get("odds",{}))
+    if not frames or len(frames[max(frames)])!=1:continue
+    q={};n,ordered=BETS[b]
+    for k,odds in frames[max(frames)][0].items():
+     t=tuple(map(int,re.findall(r"[1-9]",str(k))))
+     if len(t)==n and len(set(t))==n and set(t)<=set(v["cars"]) and isinstance(odds,(float,int)) and math.isfinite(odds) and odds>=1:q[src.key(t,ordered)]=float(odds)
+    if q:out[rid][b]=q;coverage[b+"_quoted_races"]+=1
+  if coverage["assets_verified"]%20==0:print("TIMED_COVERAGE",dict(coverage),flush=True)
+ print("TIMED_FINAL",dict(coverage),flush=True)
+ return out,dict(coverage)
+def market_audit(items,spec,models,books,timed):
  # Audit all candidates, not select a threshold or a betting portfolio.
  # Final-price estimates are not actionable pre-deadline prices.
- rows=[];agg=defaultdict(lambda:[0,0,0.,0.,0.])
+ rows=[];agg=defaultdict(lambda:[0,0,0.,0.,0.]);market_comparison=defaultdict(list)
  for v in items:
   r=v["r"];o,p=predict(v,spec,models);mp=expand_market(v,o,p)
   for b,q in mp.items():
    if b not in r["payouts"]:continue
    prices=books.get(r["rid"],{}).get(b,{})
+   live=timed.get(r["rid"],{}).get(b,{})
+   if prices and b in ("3rentan","3renpuku"):
+    winners=list(r["payouts"][b]);winner=winners[0];inv=sum(1/o for o in prices.values());market_comparison[(b,r["group"])].append((-math.log(max(q[winner],1e-15)),-math.log((1/prices[winner])/inv)))
    for t,prob in q.items():
     paid=r["payouts"][b].get(t,0);odds=prices.get(t)
-    rows.append(dict(race=r["rid"],date=r["date"],group=r["group"],market=b,key="-".join(map(str,t)),p=prob,final_odds=odds,actual_yen=paid))
-    if odds is None:continue
-    ev=prob*odds;band="lt50" if ev<.5 else "50_80" if ev<.8 else "80_100" if ev<1 else "100_125" if ev<1.25 else "ge125"
-    a=agg[(b,band)];a[0]+=1;a[1]+=paid>0;a[2]+=ev;a[3]+=paid/100;a[4]+=prob
+    rows.append(dict(race=r["rid"],date=r["date"],group=r["group"],market=b,key="-".join(map(str,t)),p=prob,final_odds=odds,timed_odds=live.get(t),actual_yen=paid))
+    for phase,quote in (("final",odds),("T5",live.get(t))):
+     if quote is None:continue
+     ev=prob*quote;band="lt50" if ev<.5 else "50_80" if ev<.8 else "80_100" if ev<1 else "100_125" if ev<1.25 else "ge125"
+     a=agg[(phase,b,band)];a[0]+=1;a[1]+=paid>0;a[2]+=ev;a[3]+=paid/100;a[4]+=prob
  with gzip.open(O/"all_market_predictions.jsonl.gz","wt") as f:
   for row in rows:f.write(json.dumps(row)+"\n")
- return [dict(market=b,band=band,tickets=a[0],hits=a[1],mean_expected=a[2]/a[0],realised_gross=a[3]/a[0],mean_probability=a[4]/a[0],rebate_sensitivity=0 if b=="wide" else .05) for (b,band),a in sorted(agg.items())]
+ return {"price_diagnostics":[dict(phase=phase,market=b,band=band,tickets=a[0],hits=a[1],mean_expected=a[2]/a[0],realised_gross=a[3]/a[0],mean_probability=a[4]/a[0],rebate_sensitivity=0 if b=="wide" else .05) for (phase,b,band),a in sorted(agg.items())],"final_market_comparison":[dict(market=b,group=g,races=len(a),model_nll=float(np.mean(a,axis=0)[0]),market_nll=float(np.mean(a,axis=0)[1])) for (b,g),a in sorted(market_comparison.items())]}
 def main():
  src.ingest();old_sources()
  races=src.build();items=[v for r in races if (v:=prep(r)) is not None]
@@ -252,7 +302,8 @@ def main():
  joblib.dump({"spec":chosen,"models":model},O/"finals_model.joblib")
  report["historical_2026"]={"selected":metrics(test,chosen,model),"card_only":metrics(test,card,baseline)}
  books,cov=final_books({v["r"]["rid"]:v for v in test},{v["r"]["date"][:4] for v in test})
- report["final_odds_coverage"]=cov;report["market_diagnostics"]=market_audit(test,chosen,model,books)
+ timed,timed_cov=timed_books(test);report["timed_odds_coverage"]=timed_cov
+ report["final_odds_coverage"]=cov;report["market_diagnostics"]=market_audit(test,chosen,model,books,timed)
  report["status"]="final_price_diagnostic_only_no_timed_3rentan_odds"
  report["limitations"]=["Archived cards obtained retrospectively; original pre-deadline state not certified","2026 repeatedly inspected in earlier research, not independent prospective test","Wide and 2-car markets get model probabilities, no fabricated price","Point rebate shown only as separate sensitivity, not verified historical cash","No profit policy fit or claim of profitable future bets"]
  (O/"report.json").write_text(json.dumps(report,ensure_ascii=False,indent=2))
