@@ -1,0 +1,130 @@
+name: Finals V5 historical relationship learning
+on:
+  push:
+    branches: [research/finals-relationship-v5]
+    paths:
+      - 'research/finals_relationship_v5/**'
+      - '.github/workflows/finals-relationship-v5.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+env:
+  OMP_NUM_THREADS: '2'
+  OPENBLAS_NUM_THREADS: '2'
+  MKL_NUM_THREADS: '2'
+  PYTHONUNBUFFERED: '1'
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            research/finals_only_20261203
+            research/finals_points_20261204
+            research/finals_relationship_v5
+          fetch-depth: 1
+          lfs: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install numpy==1.26.4 scipy==1.13.1 scikit-learn==1.5.2 joblib==1.4.2
+      - run: python -m py_compile research/finals_relationship_v5/prepare.py research/finals_relationship_v5/learn.py
+      - uses: actions/download-artifact@v4
+        with:
+          name: finals-pair-history-sqlite
+          path: pair_history
+          github-token: ${{ github.token }}
+          run-id: 47226118015
+      - uses: actions/download-artifact@v4
+        with:
+          name: finals-prepared
+          path: finals_prepared
+          github-token: ${{ github.token }}
+          run-id: 47125474998
+      - uses: actions/download-artifact@v4
+        with:
+          name: config-15
+          path: previous_config
+          github-token: ${{ github.token }}
+          run-id: 47125474998
+      - uses: actions/download-artifact@v4
+        with:
+          name: finals-only-v2-research
+          path: previous_model
+          github-token: ${{ github.token }}
+          run-id: 47125474998
+      - run: python -u research/finals_relationship_v5/prepare.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: relationship-prepared
+          path: relationship_prepared/
+          if-no-files-found: error
+          compression-level: 0
+  search:
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        block: [duel, line, role, residual, triple, full, no_duel, no_line, no_role, no_residual, no_triple]
+        kind: [conditional, tree]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            research/finals_only_20261203
+            research/finals_points_20261204
+            research/finals_relationship_v5
+          fetch-depth: 1
+          lfs: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install numpy==1.26.4 scipy==1.13.1 scikit-learn==1.5.2 joblib==1.4.2
+      - uses: actions/download-artifact@v4
+        with:
+          name: relationship-prepared
+          path: relationship_prepared
+      - run: python -u research/finals_relationship_v5/learn.py search --block ${{ matrix.block }} --kind ${{ matrix.kind }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: relationship-${{ matrix.block }}-${{ matrix.kind }}
+          path: relationship_output/
+          if-no-files-found: error
+  finish:
+    needs: search
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            research/finals_only_20261203
+            research/finals_points_20261204
+            research/finals_relationship_v5
+          fetch-depth: 1
+          lfs: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install numpy==1.26.4 scipy==1.13.1 scikit-learn==1.5.2 joblib==1.4.2
+      - uses: actions/download-artifact@v4
+        with:
+          name: relationship-prepared
+          path: relationship_prepared
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: relationship-*
+          path: all_search
+          merge-multiple: false
+      - run: python -u research/finals_relationship_v5/learn.py finish
+      - uses: actions/upload-artifact@v4
+        with:
+          name: finals-v5-relationship-report
+          path: relationship_output/
+          if-no-files-found: error
