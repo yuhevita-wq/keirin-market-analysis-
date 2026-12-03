@@ -1,4 +1,4 @@
-name: Finals only fresh learning
+name: Finals only fresh learning v2
 on:
   push:
     branches: [research/finals-only-20261203]
@@ -9,13 +9,14 @@ on:
 permissions:
   contents: read
 jobs:
-  train:
+  research:
     runs-on: ubuntu-latest
-    timeout-minutes: 180
+    timeout-minutes: 300
     env:
       OMP_NUM_THREADS: '2'
       OPENBLAS_NUM_THREADS: '2'
       MKL_NUM_THREADS: '2'
+      PYTHONUNBUFFERED: '1'
     steps:
       - uses: actions/checkout@v4
         with:
@@ -25,12 +26,12 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - run: pip install numpy==1.26.4 scikit-learn==1.5.2 joblib==1.4.2
-      - run: python -m py_compile research/finals_only_20261203/train.py
-      - run: python -u research/finals_only_20261203/train.py
+      - run: pip install numpy==1.26.4 scipy==1.13.1 scikit-learn==1.5.2 joblib==1.4.2
+      - run: python -m py_compile research/finals_only_20261203/train.py research/finals_only_20261203/research_v2.py
+      - run: python -u research/finals_only_20261203/research_v2.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: finals-only-audit-models
-          path: finals_output/
+          name: finals-only-v2-research
+          path: finals_output_v2/
           if-no-files-found: warn
