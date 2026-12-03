@@ -163,7 +163,8 @@ def split(g,d):
     if g.startswith(("F1","F2")):return "train" if d<"2026-01-01" else "validation" if d<"2026-07-01" else "test"
     if g=="G3":return "train" if d<"2025-01-01" else "validation" if d<"2025-07-01" else "test"
     return "train" if d<"2024-01-01" else "validation" if d<"2025-01-01" else "test"
-def evaluate(items,preds):
+def evaluate(items,preds,bet):
+    rebate=0.0 if bet=="wide" else 0.05
     results={}
     for k in (1,2,3,4,5,6,8,10):
         stake=pay=hits=0
@@ -175,7 +176,7 @@ def evaluate(items,preds):
         cum=peak=dd=0
         for s,a in records: 
             cum+=a-s;peak=max(peak,cum);dd=max(dd,peak-cum)
-        results[str(k)]={"races":len(items),"tickets":stake//100,"hits":hits,"stake":stake,"payout":pay,"roi":100*pay/stake,"roi_with_5pct":100*pay/stake+5,"net_with_5pct":pay-stake*.95,"max_drawdown_without_points":dd,"monthly":{m:{"stake":s,"payout":a,"roi":100*a/s} for m,(s,a) in sorted(monthly.items())}}
+        results[str(k)]={"races":len(items),"tickets":stake//100,"hits":hits,"stake":stake,"payout":pay,"roi":100*pay/stake,"rebate_rate":rebate,"points_yen":stake*rebate,"roi_with_points":100*pay/stake+100*rebate,"net_with_points":pay-stake*(1-rebate),"max_drawdown_without_points":dd,"monthly":{m:{"stake":s,"payout":a,"roi":100*a/s} for m,(s,a) in sorted(monthly.items())}}
     return results
 def predict(m,items):return [m.predict_proba(x[1])[:,1] for x in items]
 def metric(items,preds):
@@ -202,10 +203,10 @@ def run(races):
                 model.fit(X,y);pv=predict(model,va);valid[name]=metric(va,pv);fitted[name]=model
             selected=min(valid,key=lambda n:valid[n]["logloss"]);model=fitted[selected]
             pv=predict(model,va);pt=predict(model,te)
-            val=evaluate(va,pv);test=evaluate(te,pt)
+            val=evaluate(va,pv,b);test=evaluate(te,pt,b)
             # Exploratory ticket-count choice is frozen on validation only, never on test.
             chosen=max(val,key=lambda k:val[k]["roi"])
-            report[g][b]={"status":"evaluated","counts":ns,"validation_models":valid,"selected_model":selected,"validation":val,"test":test,"test_metrics":metric(te,pt),"validation_selected_k":chosen,"test_at_frozen_k":test[chosen],"score_only_test":evaluate(te,[x[3] for x in te])}
+            report[g][b]={"status":"evaluated","counts":ns,"validation_models":valid,"selected_model":selected,"validation":val,"test":test,"test_metrics":metric(te,pt),"validation_selected_k":chosen,"test_at_frozen_k":test[chosen],"score_only_test":evaluate(te,[x[3] for x in te],b)}
             joblib.dump(model,OUT/f"{g}_{b}.joblib")
             (OUT/"report.json").write_text(json.dumps(report,ensure_ascii=False,indent=2))
             print("EVAL",g,b,ns,selected,chosen,test[chosen]["roi"],flush=True)
