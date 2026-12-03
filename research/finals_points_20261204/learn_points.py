@@ -217,7 +217,7 @@ def run(b):
         results[key]={"holdout":stats(rows,rebate,True),"groups":{g:stats([x for x in rows if x["group"]==g],rebate,True) for g in sorted({x["group"] for x in rows})},"rows":rows}
         models[key]=model
     fixed_test={str(k):stats(fixed(ah,k),rebate) for k in range(1,max(len(a["r"]["p"]) for a in ah)+1)}
-    report={"bet":b,"rebate":rebate,"base":manifest,"counts":{"rank_seed":len(f0),"count_train":len(f1),"count_validation":len(f2),"historical_holdout":len(fh)},"actions_train":sum(len(a["k"]) for a in a1),"actions_validation":sum(len(a["k"]) for a in a2),"rank_modes":["probability","conditional_mean_payout","conditional_log_payout","probability_return_blend"],"selected":best,"adaptive":results,"fixed_validation":fixed_valid,"fixed_holdout":fixed_test,"validation_selected_fixed_k":best_fixed,"fixed_holdout_at_selected_k":stats(fixed(ah,int(best_fixed)),rebate,True),"limitations":["No pre-deadline odds; payout targets are historical outcomes only, not available prices.","V2 base config was selected using all rolling folds; this is incremental research, not a nested unbiased estimate.","2026 H2 holdout already inspected in V2; not a fresh untouched test.","Unrestricted and >=2-ticket policies are separate; no imposed upper ticket count. Zero-ticket action allowed.","All feasible prefix counts for four ranking methods, not all 2^N subsets.","Ticket selection per bet; joint portfolio not trained. G1/G2/G3 latest test coverage limited."]}
+    report={"bet":b,"rebate":rebate,"base":manifest,"counts":{"rank_seed":len(f0),"count_train":len(f1),"count_validation":len(f2),"historical_holdout":len(fh)},"actions_train":sum(len(a["k"]) for a in a1),"actions_validation":sum(len(a["k"]) for a in a2),"rank_modes":["probability","conditional_mean_payout","conditional_log_payout","probability_return_blend"],"selected":best,"no_purchase_baseline":{"net":0,"stake":0},"validation_passes_zero_baseline":{k:rec["validation"]["validation_net_minus_one_se"]>0 for k,rec in best.items()},"adaptive":results,"fixed_validation":fixed_valid,"fixed_holdout":fixed_test,"validation_selected_fixed_k":best_fixed,"fixed_holdout_at_selected_k":stats(fixed(ah,int(best_fixed)),rebate,True),"limitations":["No pre-deadline odds; payout targets are historical outcomes only, not available prices.","V2 base config was selected using all rolling folds; this is incremental research, not a nested unbiased estimate.","2026 H2 holdout already inspected in V2; not a fresh untouched test.","Unrestricted and >=2-ticket policies are separate; no imposed upper ticket count. Zero-ticket action allowed.","All feasible prefix counts for four ranking methods, not all 2^N subsets.","Ticket selection per bet; joint portfolio not trained. G1/G2/G3 latest test coverage limited."]}
     dump(OUT/f"{b}_report.json",report)
     joblib.dump({"ranker":rank_final,"action_models":models,"selected":best,"bet":b,"rebate":rebate,"base":manifest},OUT/f"{b}_model.joblib")
     print("COMPLETE",b,{k:{x:y for x,y in val["holdout"].items() if x in ("bought","roi_with_points","mean_points","net")} for k,val in results.items()},flush=True)
@@ -225,9 +225,9 @@ def run(b):
 def combine():
     reports={}
     for b in BETS:
-        p=Path("all_points")/b/f"{b}_report.json"
+        p=Path("all_points")/f"points-{b}"/f"{b}_report.json"
         r=json.loads(p.read_text());assert r["bet"]==b and r["rebate"]==(0. if b=="wide" else .05)
-        reports[b]={k:r[k] for k in ("rebate","base","counts","actions_train","actions_validation","selected","validation_selected_fixed_k","fixed_holdout_at_selected_k","limitations")}
+        reports[b]={k:r[k] for k in ("rebate","base","counts","actions_train","actions_validation","selected","validation_selected_fixed_k","fixed_holdout_at_selected_k","no_purchase_baseline","validation_passes_zero_baseline","limitations")}
         reports[b]["adaptive"]={k:{"holdout":x["holdout"],"groups":x["groups"]} for k,x in r["adaptive"].items()}
     assert len({r["base"]["prepared_sha256"] for r in reports.values()})==1
     dump(OUT/"summary.json",reports)
