@@ -11,6 +11,9 @@ from sklearn.linear_model import LogisticRegression
 from sklearn.preprocessing import StandardScaler
 from sklearn.pipeline import make_pipeline
 from sklearn.ensemble import HistGradientBoostingClassifier
+from lightgbm import LGBMClassifier
+from catboost import CatBoostClassifier
+KINDS=('logistic','hist','lightgbm','catboost')
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"finals_points_20261204"))
 import learn_points as base
 v=base.v
@@ -55,10 +58,16 @@ def fit_rank(rows,kind):
     if kind=="logistic":
         m=make_pipeline(StandardScaler(),LogisticRegression(C=.1,max_iter=600))
         m.fit(X,y,logisticregression__sample_weight=w)
+    elif kind=="lightgbm":
+        m=LGBMClassifier(n_estimators=240,num_leaves=15,min_child_samples=60,learning_rate=.04,reg_lambda=10,n_jobs=2,verbosity=-1,random_state=SEED)
+        m.fit(X,y,sample_weight=w)
+    elif kind=="catboost":
+        m=CatBoostClassifier(iterations=240,depth=5,learning_rate=.04,l2_leaf_reg=10,thread_count=2,verbose=False,allow_writing_files=False,random_seed=SEED)
+        m.fit(X,y,sample_weight=w)
     else:
         m=HistGradientBoostingClassifier(max_iter=220,max_leaf_nodes=15,min_samples_leaf=60,l2_regularization=10,learning_rate=.04,early_stopping=False,random_state=SEED)
         m.fit(X,y,sample_weight=w)
-    return m,{"races":len(rows),"rows":len(y),"positive":int(y.sum()),"features":X.shape[1],"iterations":int(np.max(m[-1].n_iter_)) if kind=="logistic" else int(m.n_iter_)}
+    return m,{"races":len(rows),"rows":len(y),"positive":int(y.sum()),"features":X.shape[1],"iterations":int(np.max(m[-1].n_iter_)) if kind=="logistic" else int(m.n_estimators_) if kind=="lightgbm" else int(m.tree_count_) if kind=="catboost" else int(m.n_iter_)}
 def ranking(row,model,blend,b):
     q=model.predict_proba(row["X"])[:,1] if model is not None else row["marg"]
     if b!="wide":q=q/q.sum()
@@ -108,10 +117,16 @@ def fit_count(rows,orders,qs,kind):
     if kind=="logistic":
         m=make_pipeline(StandardScaler(),LogisticRegression(C=.1,max_iter=600))
         m.fit(X,y,logisticregression__sample_weight=w)
+    elif kind=="lightgbm":
+        m=LGBMClassifier(n_estimators=220,num_leaves=15,min_child_samples=80,learning_rate=.04,reg_lambda=8,n_jobs=2,verbosity=-1,random_state=SEED)
+        m.fit(X,y,sample_weight=w)
+    elif kind=="catboost":
+        m=CatBoostClassifier(iterations=220,depth=5,learning_rate=.04,l2_leaf_reg=8,thread_count=2,verbose=False,allow_writing_files=False,random_seed=SEED)
+        m.fit(X,y,sample_weight=w)
     else:
         m=HistGradientBoostingClassifier(max_iter=200,max_leaf_nodes=15,min_samples_leaf=80,l2_regularization=8,learning_rate=.045,early_stopping=False,random_state=SEED)
         m.fit(X,y,sample_weight=w)
-    return m,{"rows":len(y),"races":len(rows),"features":X.shape[1],"positive":int(y.sum()),"iterations":int(np.max(m[-1].n_iter_)) if kind=="logistic" else int(m.n_iter_)}
+    return m,{"rows":len(y),"races":len(rows),"features":X.shape[1],"positive":int(y.sum()),"iterations":int(np.max(m[-1].n_iter_)) if kind=="logistic" else int(m.n_estimators_) if kind=="lightgbm" else int(m.tree_count_) if kind=="catboost" else int(m.n_iter_)}
 def count_pred(r,o,q,m):
     X,y,c=count_features(r,o,q)
     if m is None:return c
@@ -127,14 +142,14 @@ def count_metrics(rows,orders,qs,m):
         losses.append(float(np.mean(-y*np.log(p)-(1-y)*np.log1p(-p))))
         briers.append(float(np.mean((p-y)**2)))
     return {"logloss":float(np.mean(losses)),"brier":float(np.mean(briers))}
-def cash(rows,orders,ks,b):
+def cash(rows,orders,ks,b,boot=True):
     # Payout is used exclusively here, after predicted orders/counts are defined.
     rebate=0. if b=="wide" else .05
     rec=[]
     for r,o,k in zip(rows,orders,ks):
         k=int(k);a=r["a"]["r"];pay=sum(a["paid"][b].get(r["tickets"][i],0) for i in o[:k])
         rec.append({"date":a["date"],"race":a["rid"],"group":a["group"],"k":k,"stake":100*k,"payout":float(pay)})
-    result=base.stats(rec,rebate,True)
+    result=base.stats(rec,rebate,boot)
     sorted_pay=sorted([x["payout"] for x in rec],reverse=True)
     result["largest_hit_share"]=sorted_pay[0]/result["payout"] if result["payout"] else None
     result["top3_hit_share"]=sum(sorted_pay[:3])/result["payout"] if result["payout"] else None
@@ -142,11 +157,11 @@ def cash(rows,orders,ks,b):
 
 def select_ranking(f0,f1,b):
     fitted={None:None};audit={}
-    for kind in ("logistic","hist"):
+    for kind in KINDS:
         fitted[kind],audit[kind]=fit_rank(f0,kind)
         print("RANK FIT",b,kind,audit[kind],flush=True)
     candidates=[]
-    for kind in (None,"logistic","hist"):
+    for kind in (None,*KINDS):
         for blend in ([0.] if kind is None else [.25,.5,.75,1.]):
             for method in (["rank","union"] if kind is None and b=="wide" else ["rank"]):
                 qs=[ranking(r,fitted[kind],blend,b) for r in f1]
@@ -172,7 +187,7 @@ def main(b):
     o2,q2=ordered(f2,m1,chosen,b)
     # Count learner uses only binary event: did any ticket capture the result?
     count_search=[];models={None:None}
-    for kind in (None,"logistic","hist"):
+    for kind in (None,*KINDS):
         if kind is not None:
             models[kind],info=fit_count(f1,o1,q1,kind)
             print("COUNT FIT",b,kind,info,flush=True)
@@ -204,17 +219,17 @@ def main(b):
         final[str(t)]={"learned":met,"same_count_probability_baseline":bas,"groups":{g:base.stats([x for x in rows if x["group"]==g],0. if b=="wide" else .05,True) for g in sorted({x["group"] for x in rows})}}
         print("TARGET",b,t,"mean_count",met["mean_points"],"hit",met["hit_rate"],"same_count_baseline",bas["hit_rate"],"roi",met["roi_with_points"],flush=True)
     # Every feasible fixed count is evaluated for both orders on identical races.
-    maxn=max(r["n"] for r in fh);fixed={}
+    maxn=max(r["n"] for r in fh);fixed={"0":{"learned":cash(fh,oh,[0]*len(fh),b,False)[0],"baseline":cash(fh,base_order,[0]*len(fh),b,False)[0]}}
     for k in range(1,maxn+1):
         ks=[min(k,r["n"]) for r in fh]
-        met,_=cash(fh,oh,ks,b);bas,_=cash(fh,base_order,ks,b)
+        met,_=cash(fh,oh,ks,b,False);bas,_=cash(fh,base_order,ks,b,False)
         fixed[str(k)]={"learned":met,"baseline":bas}
     report={"bet":b,"base":manifest,"rank_search":rank_search,"count_search":count_search,"frozen":frozen,
             "validation_rank":rank_metrics(f2,o2),"validation_baseline_rank":rank_metrics(f2,base_val),
             "historical_holdout_rank":rank_metrics(fh,oh),"historical_holdout_baseline_rank":rank_metrics(fh,base_order),
             "historical_holdout_count":count_metrics(fh,oh,qh,mc),"historical_holdout_baseline_count":count_metrics(fh,oh,qh,None),
             "validation_target_frontier":val,"historical_holdout_target_frontier":final,"historical_holdout_fixed_frontier":fixed,
-            "limits":["Same previously inspected V2 holdout; not fresh independent validation.","Base V2 model selection used rolling folds; not fully nested.","Ranking selected on first downstream fold; count models trained on that same fold, validation on later fold.","No payout learning, no price input, no production purchase decisions or single optimal confidence target.","Exclusive bet types have optimal probability ordering if true probabilities known; wide union coverage evaluated separately.","G1/G2/G3 may lack independent 2026H2 coverage.","Logistic and histogram gradient models used, not LightGBM/CatBoost."]}
+            "limits":["Same previously inspected V2 holdout; not fresh independent validation.","Base V2 model selection used rolling folds; not fully nested.","Ranking selected on first downstream fold; count models trained on that same fold, validation on later fold.","No payout learning, no price input, no production purchase decisions or single optimal confidence target.","Exclusive bet types have optimal probability ordering if true probabilities known; wide union coverage evaluated separately.","G1/G2/G3 may lack independent 2026H2 coverage.","Four classifiers compared; explicit ticket marginal reranking and wide union greedy rather than arbitrary subset enumeration."]}
     dump(OUT/f"{b}_report.json",report)
     joblib.dump({"rank_model":mf,"count_model":mc,"frozen":frozen,"base":manifest},OUT/f"{b}_model.joblib")
     print("COMPLETE",b,report["historical_holdout_rank"]["mean_first_hit_rank"],flush=True)
