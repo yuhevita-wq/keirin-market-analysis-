@@ -1,0 +1,46 @@
+name: Finals V2 chronological structural learning and price audit
+on:
+  push:
+    branches: [research/finals-only-20261203]
+    paths:
+      - 'research/finals_v2_20261203/**'
+      - '.github/workflows/finals-v2-20261203.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  learn:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      OPENBLAS_NUM_THREADS: '2'
+      OMP_NUM_THREADS: '2'
+      MKL_NUM_THREADS: '2'
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            research/finals_only_20261203
+            research/finals_v2_20261203
+          fetch-depth: 1
+          lfs: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install numpy==1.26.4 scipy==1.13.1 scikit-learn==1.5.2 joblib==1.4.2
+      - name: Syntax validation
+        run: python -m py_compile research/finals_v2_20261203/train.py
+      - name: Expanded finals ingestion, four chronological folds, frozen 2026 audit
+        run: python -u research/finals_v2_20261203/train.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: finals-v2-structural-audit
+          path: |
+            finals_v2_output/data_audit.json
+            finals_v2_output/development.json
+            finals_v2_output/report.json
+            finals_v2_output/finals_model.joblib
+            finals_v2_output/all_market_predictions.jsonl.gz
+          if-no-files-found: warn
