@@ -1,0 +1,36 @@
+name: Finals only fresh learning
+on:
+  push:
+    branches: [research/finals-only-20261203]
+    paths:
+      - 'research/finals_only_20261203/**'
+      - '.github/workflows/finals-only-20261203.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  train:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      OMP_NUM_THREADS: '2'
+      OPENBLAS_NUM_THREADS: '2'
+      MKL_NUM_THREADS: '2'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: research/finals_only_20261203
+          fetch-depth: 1
+          lfs: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install numpy==1.26.4 scikit-learn==1.5.2 joblib==1.4.2
+      - run: python -m py_compile research/finals_only_20261203/train.py
+      - run: python -u research/finals_only_20261203/train.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: finals-only-audit-models
+          path: finals_output/
+          if-no-files-found: warn
