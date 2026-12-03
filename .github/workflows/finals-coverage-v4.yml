@@ -1,0 +1,94 @@
+name: Finals V4 outcome coverage learning
+on:
+  push:
+    branches: [research/finals-coverage-v4]
+    paths:
+      - 'research/finals_coverage_20261204/**'
+      - '.github/workflows/finals-coverage-v4.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+env:
+  OMP_NUM_THREADS: '2'
+  OPENBLAS_NUM_THREADS: '2'
+  MKL_NUM_THREADS: '2'
+  PYTHONUNBUFFERED: '1'
+jobs:
+  learn:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        bet: [wide, 2shatan, 2shafuku, 3renpuku, 3rentan]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            research/finals_only_20261203
+            research/finals_points_20261204
+            research/finals_coverage_20261204
+          fetch-depth: 1
+          lfs: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install numpy==1.26.4 scipy==1.13.1 scikit-learn==1.5.2 joblib==1.4.2 lightgbm==4.5.0 catboost==1.2.7
+      - run: python -m py_compile research/finals_coverage_20261204/learn_coverage.py
+      - uses: actions/download-artifact@v4
+        with:
+          name: finals-prepared
+          path: finals_prepared
+          github-token: ${{ github.token }}
+          run-id: 47125474998
+      - uses: actions/download-artifact@v4
+        with:
+          name: config-15
+          path: previous_config
+          github-token: ${{ github.token }}
+          run-id: 47125474998
+      - uses: actions/download-artifact@v4
+        with:
+          name: finals-only-v2-research
+          path: previous_model
+          github-token: ${{ github.token }}
+          run-id: 47125474998
+      - run: python -u research/finals_coverage_20261204/learn_coverage.py --bet ${{ matrix.bet }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: coverage-${{ matrix.bet }}
+          path: coverage_output/
+          overwrite: true
+          if-no-files-found: warn
+  combine:
+    needs: learn
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            research/finals_only_20261203
+            research/finals_points_20261204
+            research/finals_coverage_20261204
+          fetch-depth: 1
+          lfs: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install numpy==1.26.4 scipy==1.13.1 scikit-learn==1.5.2 joblib==1.4.2 lightgbm==4.5.0 catboost==1.2.7
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: coverage-*
+          path: all_coverage
+          merge-multiple: false
+      - run: python -u research/finals_coverage_20261204/learn_coverage.py --combine
+      - uses: actions/upload-artifact@v4
+        with:
+          name: finals-v4-summary
+          path: coverage_output/summary.json
+          overwrite: true
+          if-no-files-found: error
