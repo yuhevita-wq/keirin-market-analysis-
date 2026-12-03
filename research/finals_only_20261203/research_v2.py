@@ -273,6 +273,19 @@ def marginals(a,q,b):
             for x in itertools.combinations(c,2):m[tuple(sorted(x))]+=float(p)
         else:m[src.key(c[:k],o)]+=float(p)
     return m
+def role_report(items,probs):
+    out={}
+    for g in ["ALL",*sorted(set(a["r"]["group"] for a in items))]:
+        actual=Counter();expected=Counter();n=0
+        for a,q in zip(items,probs):
+            if g!="ALL" and a["r"]["group"]!=g:continue
+            n+=1;lm=a["r"]["lm"]
+            def name(c):
+                return PATTERNS[pattern(c,lm)]+":"+"-".join(str(lm[i][1]) for i in c)
+            actual[name(a["r"]["podium"])]+=1
+            for c,p in zip(a["c"],q):expected[name(c)]+=float(p)
+        if n:out[g]={"races":n,"observed":dict(actual),"expected_count":dict(expected)}
+    return out
 def cash_report(items,probs):
     # Fixed top-N probability diagnostic; not odds-based purchase recommendations.
     # No selection on holdout returns; no inferred odds from payout.
@@ -361,9 +374,10 @@ def main():
         for t in (.65,.8,1.,1.25,1.6,2.0):
             for alpha in (0,.25,.5,.75,1.0):
                 p=[adjust(a,v,t,s,alpha) for a,v,s in zip(oof_items,oof,oof_struct)]
-                met=metrics(oof_items,p)
-                if best_cal is None or met["podium_nll"]<best_cal["metrics"]["podium_nll"]:
-                    best_cal={"temperature":t,"structure_mix":alpha,"metrics":met};cal_p=p
+                nll=float(np.mean([-math.log(max(q[a["y"]],1e-15)) for a,q in zip(oof_items,p)]))
+                if best_cal is None or nll<best_cal["metrics"]["podium_nll"]:
+                    best_cal={"temperature":t,"structure_mix":alpha,"metrics":{"podium_nll":nll}};cal_p=p
+        best_cal["metrics"]=metrics(oof_items,cal_p)
         rec={"id":i,"block":block,"kind":kind,"config":config,"folds":details,"calibration":best_cal,"seconds":time.monotonic()-start_time}
         reports.append(rec);dump("search.json",reports)
         if best is None or best_cal["metrics"]["podium_nll"]<best["calibration"]["metrics"]["podium_nll"]:
@@ -380,7 +394,7 @@ def main():
     oo=[a for _,va,_ in folds for a in va]
     def grouped(a,p):
         return {g:metrics([x for x in a if x["r"]["group"]==g],[q for x,q in zip(a,p) if x["r"]["group"]==g]) for g in GROUPS}
-    result={"selected":best,"train_final":info,"holdout":metrics(hold,hp),"holdout_by_group":grouped(hold,hp),"rolling_validation_by_group":grouped(oo,best_preds),"holdout_uniform":metrics(hold,[np.full(len(a["c"]),1/len(a["c"])) for a in hold]),"structure_holdout":distributions(hold,hp),"structure_rolling_validation":distributions(oo,best_preds),"fixed_top_n_holdout":cash_report(hold,hp),"fixed_top_n_rolling_validation_exploratory":cash_report(oo,best_preds),"limits":["No pre-deadline odds snapshots; final price benchmark is retrospective only.","Historical entry capture time is not certified pre-race.","G1/G2 and G3 may have no independent 2026H2 test; rolling validation is not final test.","No selected purchase rule, no live ROI guarantee."]}
+    result={"selected":best,"train_final":info,"holdout":metrics(hold,hp),"holdout_by_group":grouped(hold,hp),"rolling_validation_by_group":grouped(oo,best_preds),"holdout_uniform":metrics(hold,[np.full(len(a["c"]),1/len(a["c"])) for a in hold]),"structure_holdout":distributions(hold,hp),"role_structure_holdout":role_report(hold,hp),"structure_rolling_validation":distributions(oo,best_preds),"fixed_top_n_holdout":cash_report(hold,hp),"fixed_top_n_rolling_validation_exploratory":cash_report(oo,best_preds),"limits":["No pre-deadline odds snapshots; final price benchmark is retrospective only.","Historical entry capture time is not certified pre-race.","G1/G2 and G3 may have no independent 2026H2 test; rolling validation is not final test.","No selected purchase rule, no live ROI guarantee."]}
     dump("report.json",result)
     result["final_odds_market_validation_only"]=market_benchmark(oo,best_preds)
     dump("report.json",result)
