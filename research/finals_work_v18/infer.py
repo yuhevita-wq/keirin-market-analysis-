@@ -115,7 +115,7 @@ def load_assets(base="."):
  assert assets["v17"]["original_policy"]==OLD_POLICY
  rec=[x for x in z["frontier"] if x["id"]==POLICY_ID]
  assert len(rec)==1 and tuple(rec[0]["spec"])==POLICY
- assert assets["v10"]["frozen"]["selected"]["policy"]==OLD_POLICY if "frozen" in assets["v10"] else True
+ assert json.loads(json.dumps(assets["v10"]["frozen"]["selected"]["policy"]))==OLD_POLICY
  return assets
 
 def v10_live(a,assets):
