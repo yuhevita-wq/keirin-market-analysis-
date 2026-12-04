@@ -67,7 +67,7 @@ def build(a,b):
   group_features(r["line_keys"]),group_features(role_group),member,*hist)).astype(np.float32)
  y=np.asarray(r["y"],float)
  assert y.sum()==(3 if b=="wide" else 1)
- r.update(q_ticket=q,p_ticket=p,feat=x,target=normal(y),
+ r.update(bet=b,q_ticket=q,p_ticket=p,feat=x,target=normal(y),
           favorite_lost=bool(a["c"][a["y"]][0]!=max(cars,key=lambda c:sum(z for t,z in zip(a["c"],a["q"]) if t[0]==c))))
  # Each core is protected. Tail rows never include core tickets.
  r["cores"]=[mass_prefix(q,m) for m in CORES]
@@ -91,8 +91,10 @@ def fit(rows):
    yt=r["target"][tail];mass=float(yt.sum())
    if mass<=0:continue
    indices.append(offset+tail);ls.append(len(tail));ys.append(yt/mass);ws.append(mass)
+  if not indices:continue
   idx=np.concatenate(indices);ls=np.asarray(ls);st=np.r_[0,np.cumsum(ls)[:-1]]
   tail_sets.append((idx,ls,st,np.concatenate(ys),np.asarray(ws,float)))
+ assert tail_sets,"No missed correct candidates for tail training"
  def terms(z,ls,st,target,w):
   mx=np.maximum.reduceat(z,st);ex=np.exp(z-np.repeat(mx,ls));den=np.add.reduceat(ex,st)
   logz=mx+np.log(den);p=ex/np.repeat(den,ls)
@@ -230,8 +232,8 @@ def study(b):
   return [r["q_ticket"] for r in rows] if record["model"]=="baseline" else [merge_prob(r,z,record["alpha"]) for r,z in zip(rows,preds[record["model"]])]
  qh=selected_probs(hold,ph,selected);qb=selected_probs(hold,ph,best)
  results={"selected":selected,"best_diagnostic":best,"fit":i2,"manifest":manifest,"quality_holdout":quality(hold,qh),"quality_baseline":quality(hold,[r["q_ticket"] for r in hold]),
-  "validation1":evaluate(f1,selected_probs(f1,p1,selected),folder/"val1",False),
-  "validation2":evaluate(f2,selected_probs(f2,p2,selected),folder/"val2",False),
+  "validation1":evaluate(f1,selected_probs(f1,p1,selected),folder/"val1",True),
+  "validation2":evaluate(f2,selected_probs(f2,p2,selected),folder/"val2",True),
   "holdout":evaluate(hold,qh,folder/"candidate_pools",True),
   "best_diagnostic_holdout":evaluate(hold,qb,folder/"diagnostic_pools",False),
   "limits":["No final ticket count, purchase decision, odds or return-based fitting.",
@@ -241,10 +243,12 @@ def study(b):
    "Direct ticket distributions; for wide normalized marginals represent expected share of true pairs, not independent event probabilities.",
    "If no learned model beats the earlier benchmark, baseline is retained and experimental candidates reported separately."]}
  # All candidates, scores and ranks are preserved separately for downstream learning.
- rankrows=[]
- for r,q in zip(hold,qh):
-  rankrows.append({"rid":r["rid"],"date":r["date"],"group":r["group"],"candidates":[{"ticket":list(r["cs"][i]),"prior":float(r["q_ticket"][i]),"learned":float(q[i])} for i in order(q)]})
- dump(folder/"ranked_hypotheses.json",rankrows)
+ for name,rr,pp in (("validation1",f1,selected_probs(f1,p1,selected)),("validation2",f2,selected_probs(f2,p2,selected)),("holdout",hold,qh)):
+  rankrows=[]
+  for r,q in zip(rr,pp):
+   prior_rank=np.empty(r["n"],int);prior_rank[order(r["q_ticket"])]=np.arange(r["n"])+1
+   rankrows.append({"rid":r["rid"],"date":r["date"],"group":r["group"],"candidates":[{"ticket":list(r["cs"][i]),"prior":float(r["q_ticket"][i]),"learned":float(q[i]),"prior_rank":int(prior_rank[i]),"learned_rank":rank+1} for rank,i in enumerate(order(q))]})
+  dump(folder/f"ranked_hypotheses_{name}.json",rankrows)
  dump(folder/"report.json",results);joblib.dump({"preprocessor":m2[:2],"coefficients":m2[2],"selected":selected},folder/"models.joblib",compress=3)
  print("COMPLETE",b,json.dumps({"selected":selected,"quality_holdout":results["quality_holdout"],"quality_baseline":results["quality_baseline"],"holdout":results["holdout"]},ensure_ascii=False),flush=True)
 def selftest():
@@ -253,6 +257,10 @@ def selftest():
  c=mass_prefix(q,.5);t=np.setdiff1d(np.arange(4),c)
  a=pack(r,np.array([.3,.2,.1,.4]),c,t,.5)
  assert a["core_n"]==2 and a["added_n"]==1 and a["hit"] and not a["base_hit"] and set(map(tuple,a["core"]))=={(1,2),(1,3)}
+ r["target"]=np.array([1.,0,0,0]);a=pack(r,np.array([.3,.2,.1,.4]),c,t,.5)
+ assert a["core_hit"] and a["hit"] and a["base_hit"] and not a["lost_vs_same_size"]
+ r["target"]=np.array([1/3,0,1/3,1/3]);a=pack(r,np.array([.3,.2,.1,.4]),c,t,.5)
+ assert np.isclose(a["true_fraction"],2/3) and np.isclose(a["core_true_fraction"],1/3)
  print("V9 PROTECTED CORE SELFTEST PASSED",flush=True)
 def combine():
  report={}
