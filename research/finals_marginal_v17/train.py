@@ -25,7 +25,16 @@ OUT=Path("marginal_output")
 B="3rentan";SEED=1712;NET_COST=.95;MIN_TICKETS=2
 REGS=(.03,.15,.75)
 CAPS=("raw","q99")
-def dump(p,x):v.dump(p,x)
+def json_default(x):
+ if isinstance(x,np.generic):return x.item()
+ if isinstance(x,np.ndarray):return x.tolist()
+ raise TypeError(f"Unsupported JSON type: {type(x).__name__}")
+def json_text(x,**kwargs):return json.dumps(x,default=json_default,allow_nan=False,**kwargs)
+def dump(p,x):
+ p.parent.mkdir(parents=True,exist_ok=True)
+ tmp=p.with_suffix(p.suffix+".tmp")
+ tmp.write_text(json_text(x,ensure_ascii=False,indent=2),encoding="utf-8")
+ tmp.replace(p)
 def norm(p):
  p=np.maximum(np.asarray(p,float),1e-14);return p/p.sum()
 def log(p):return np.log(np.maximum(p,1e-14))
@@ -120,7 +129,7 @@ def fit_choice(rows,kind):
   opt=minimize(fn,np.zeros(x.shape[1]),jac=True,method="L-BFGS-B",options={"maxiter":180,"ftol":1e-8,"gtol":1e-6})
   assert np.isfinite(opt.fun) and np.isfinite(opt.x).all()
   models[str(reg)]=opt.x;info[str(reg)]={"iterations":int(opt.nit),"converged":bool(opt.success),"objective":float(opt.fun)}
- print("CHOICE FIT",kind,len(rows),len(z),x.shape[1],json.dumps(info),flush=True)
+ print("CHOICE FIT",kind,len(rows),len(z),x.shape[1],json_text(info),flush=True)
  return {"transform":t,"coef":models},info
 def choice_delta(m,X,reg):
  return transform(m["transform"],X)@m["coef"][str(reg)].astype(np.float32)
@@ -171,7 +180,7 @@ def fit(rows):
   info[f"tree_{cap}"]={"iterations":int(m.n_iter_),"cap":lim}
   print("RETURN FIT",cap,"races",len(rows),"candidate_rows",len(X),"cap",lim,flush=True)
  report={"races":len(rows),"candidates":len(X),"features":X.shape[1],"fits":info,"seconds":time.monotonic()-start,"models":23}
- print("FIT COMPLETE",json.dumps(report),flush=True)
+ print("FIT COMPLETE",json_text(report),flush=True)
  return {"choice":choice,"hurdle":hurdle,"direct":direct,"tree":tree},report
 def predict(r,m):
  # Complete probability distribution with optional learned correction.
@@ -274,8 +283,8 @@ def freeze(a,b):
   x,y=a[str(i)],b[str(i)]
   rows.append({"id":i,"spec":s,"worst_profit_per_race":min(x["profit_per_race"],y["profit_per_race"]),
    "worst_roi":min(x["roi"],y["roi"]),"worst_hit":min(x["hit_rate"],y["hit_rate"]),
-   "robust_black_both":min(x["profit_without_best_day"],y["profit_without_best_day"],x["profit_without_max_payout"],y["profit_without_max_payout"])>0,
-   "positive_both":min(x["profit"],y["profit"])>0})
+   "robust_black_both":bool(min(x["profit_without_best_day"],y["profit_without_best_day"],x["profit_without_max_payout"],y["profit_without_max_payout"])>0),
+   "positive_both":bool(min(x["profit"],y["profit"])>0)})
  def dom(x,y):
   keys=("worst_profit_per_race","worst_roi","worst_hit")
   return all(x[k]>=y[k] for k in keys) and any(x[k]>y[k] for k in keys)
@@ -299,7 +308,7 @@ def study():
  s1,s2=screen(va,p1),screen(b,p2);chosen,front,grid=freeze(s1,s2)
  dump(OUT/"frozen.json",{"selected":chosen,"frontier":front,"grid":grid,"original_policy":policy})
  dump(OUT/"development.json",{"validation1":s1,"validation2":s2})
- print("FROZEN",json.dumps(chosen),flush=True)
+ print("FROZEN",json_text(chosen),flush=True)
  m2,i2=fit(a+b);joblib.dump({"model":m2,"selected":chosen,"frontier":front,"manifest":manifest,"original_policy":policy},OUT/"model.joblib",compress=3)
  ph=infer(t,m2);original=[make_row(r,r["old"]) for r in t];base=metric(original,True);dump(OUT/"original_holdout.json",original)
  results={}
@@ -323,7 +332,7 @@ def study():
     "gross_estimate_yen":float(g[i]*100),"marginal_net_yen":float((g[i]-NET_COST)*100),
     "selected":i in selected,"old":i in set(r["old"])} for i,c in enumerate(r["cs"])]})
   dump(OUT/f"marginal_policy{k}.json",audit)
-  print("RESULT",k,json.dumps(res),flush=True)
+  print("RESULT",k,json_text(res),flush=True)
  dump(OUT/"report.json",{"manifest":manifest,"fits":[i0,i1,i2],"original":base,"selected":chosen,
   "frontier":front,"results":results,"limits":[
    "All legal ordered triples evaluated; no predefined count range or fixed formation. Prior >=2/all-finals constraint may force negative marginal tickets; explicitly reported.",
@@ -332,13 +341,28 @@ def study():
    "Expected gross uses historical payouts as labels, not actual current odds. No guarantee of profitability or ability to estimate true market EV.",
    "Fixed 100-yen unit and assumed 5% rebate. No stake learning; no production change.",
    "324 reused historical holdout, no fresh unseen test. Raw/q99 cap only affects fitted targets, not realized evaluation."]})
- print("BASELINE",json.dumps(base),flush=True);print("COMPLETE V17",len(t),len(specs()),flush=True)
+ print("BASELINE",json_text(base),flush=True);print("COMPLETE V17",len(t),len(specs()),flush=True)
 def selftest():
  g=np.array([.12,1.1,.95,2.,.4]);ix,forced=select(g);assert list(ix)==[1,3] and forced==0
  ix,forced=select(np.array([.1,.2,.4,.3]));assert list(ix)==[2,3] and forced==2
  ix,forced=select(np.full(504,1.2));assert len(ix)==504 and forced==0
  p=np.array([.1,.2,.3,.4]);g=np.array([2.,4.,6.,8.]);d=g*p
  assert np.allclose(value(({"frozen":p},{"frozen":g},{"frozen":d}),("hurdle","frozen","frozen"))[0],d)
+ # Exercise real metric -> freeze -> result JSON, including numpy scalars.
+ import tempfile
+ r={"rid":"test","date":"2026-01-01","group":"test","n":4,"cs":[(1,2,3),(1,3,2),(2,1,3),(2,3,1)],"p":p,"pair":np.array([0,1,2,3]),"winner":0,"payout":5.,"old":np.array([0,1])}
+ rr=make_row(r,np.array([0,2]),np.int64(0),p,d)
+ m=metric([rr],True)
+ aa={str(i):dict(m) for i in range(len(specs()))}
+ chosen,front,grid=freeze(aa,aa)
+ obj={"selected":chosen,"frontier":front,"grid":grid,"metric":m,"np_bool":np.bool_(True),"np_int":np.int64(3),"np_array":np.array([1.,2.])}
+ with tempfile.TemporaryDirectory() as td:
+  out=Path(td)/"test.json";dump(out,obj)
+  saved=json.loads(out.read_text());assert saved["np_bool"] is True and saved["np_int"]==3 and saved["np_array"]==[1.,2.]
+  assert saved["selected"]["profit_diagnostic"]["positive_both"] is True
+  assert len(saved["grid"])==len(specs())
+  assert json.loads(json_text(chosen))==saved["selected"]
+ print("V17 METRIC FREEZE JSON ROUNDTRIP PASSED",flush=True)
  print("V17 ALL CANDIDATE MARGINAL SELFTEST PASSED",flush=True)
 if __name__=="__main__":
  p=argparse.ArgumentParser();p.add_argument("--self-test",action="store_true");a=p.parse_args()
