@@ -1,0 +1,83 @@
+name: Finals V18 out-of-time marginal calibration
+on:
+  push:
+    branches: [research/finals-marginal-calibration-v18]
+    paths:
+      - 'research/finals_calibration_v18/**'
+      - '.github/workflows/finals-calibration-v18.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+env:
+  OMP_NUM_THREADS: '2'
+  OPENBLAS_NUM_THREADS: '2'
+  MKL_NUM_THREADS: '2'
+  PYTHONUNBUFFERED: '1'
+jobs:
+  learn:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            research/finals_only_20261203
+            research/finals_points_20261204
+            research/finals_relationship_v5
+            research/finals_joint_v6
+            research/finals_selection_v10
+            research/finals_allocation_v11
+            research/finals_marginal_v17
+            research/finals_calibration_v18
+          fetch-depth: 1
+          lfs: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install numpy==1.26.4 scipy==1.13.1 scikit-learn==1.5.2 joblib==1.4.2
+      - run: python -m py_compile research/finals_calibration_v18/train.py
+      - run: python -u research/finals_calibration_v18/train.py --self-test
+      - uses: actions/download-artifact@v4
+        with:
+          name: relationship-prepared
+          path: relationship_prepared
+          github-token: ${{ github.token }}
+          run-id: 47229293094
+      - uses: actions/download-artifact@v4
+        with:
+          name: relationship-role-conditional
+          path: v5_validation
+          github-token: ${{ github.token }}
+          run-id: 47229293094
+      - uses: actions/download-artifact@v4
+        with:
+          name: finals-v5-relationship-report
+          path: v5_final
+          github-token: ${{ github.token }}
+          run-id: 47229293094
+      - uses: actions/download-artifact@v4
+        with:
+          name: relevant-3rentan
+          path: v9
+          github-token: ${{ github.token }}
+          run-id: 47269409030
+      - uses: actions/download-artifact@v4
+        with:
+          name: selection-3rentan
+          path: v10
+          github-token: ${{ github.token }}
+          run-id: 47273319937
+      - uses: actions/download-artifact@v4
+        with:
+          name: finals-v17-marginal-3rentan
+          path: v17
+          github-token: ${{ github.token }}
+          run-id: 47335654904
+      - run: python -u research/finals_calibration_v18/train.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: finals-v18-calibration-3rentan
+          path: calibration_output/
+          if-no-files-found: warn
