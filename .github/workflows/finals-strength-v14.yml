@@ -1,0 +1,79 @@
+name: Finals V14 independent entry strength learning
+on:
+  push:
+    branches: [research/finals-entry-strength-v14]
+    paths:
+      - 'research/finals_strength_v14/**'
+      - '.github/workflows/finals-strength-v14.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+env:
+  OMP_NUM_THREADS: '2'
+  OPENBLAS_NUM_THREADS: '2'
+  MKL_NUM_THREADS: '2'
+  PYTHONUNBUFFERED: '1'
+jobs:
+  learn:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        mode: [entry_line, meeting, raw_pair]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            research/finals_strength_v14
+          fetch-depth: 1
+          lfs: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install numpy==1.26.4 scipy==1.13.1 scikit-learn==1.5.2 joblib==1.4.2
+      - run: python -m py_compile research/finals_strength_v14/train.py
+      - run: python -u research/finals_strength_v14/train.py --self-test
+      - uses: actions/download-artifact@v4
+        with:
+          name: relationship-prepared
+          path: relationship_prepared
+          github-token: ${{ github.token }}
+          run-id: 47229293094
+      - run: python -u research/finals_strength_v14/train.py --mode ${{ matrix.mode }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: strength-${{ matrix.mode }}
+          path: strength_output/
+          if-no-files-found: warn
+  combine:
+    needs: learn
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            research/finals_strength_v14
+          fetch-depth: 1
+          lfs: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install numpy==1.26.4 scipy==1.13.1 scikit-learn==1.5.2 joblib==1.4.2
+      - run: python -m py_compile research/finals_strength_v14/train.py
+      - run: python -u research/finals_strength_v14/train.py --self-test
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: strength-*
+          path: all_strength
+          merge-multiple: false
+      - run: python -u research/finals_strength_v14/train.py --combine
+      - uses: actions/upload-artifact@v4
+        with:
+          name: finals-v14-strength-summary
+          path: strength_output/summary.json
+          if-no-files-found: error
