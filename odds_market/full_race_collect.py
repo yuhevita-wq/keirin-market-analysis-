@@ -103,7 +103,7 @@ def valid_checkpoint(s,item,all_assets,day):
     return True
 def main():
     p=argparse.ArgumentParser();p.add_argument("--month",required=True);a=p.parse_args()
-    if not re.fullmatch(r"20\d\d-(0[1-9]|1[0-2])",a.month) or not "2025-01"<=a.month<="2026-10":p.error("outside scope")
+    if not re.fullmatch(r"20\d\d-(0[1-9]|1[0-2])",a.month) or not "2025-01"<=a.month<="2026-11":p.error("outside scope")
     day=date.fromisoformat(a.month+"-01");ndays=calendar.monthrange(day.year,day.month)[1]
     out=Path("full-race-audit");out.mkdir(exist_ok=True)
     s=api();rel=release(s,a.month);existing=assets(s,rel)
