@@ -1,0 +1,191 @@
+name: Finals V7 fixed-cardinality set learning
+on:
+  push:
+    branches:
+      - research/finals-set-learning-v7
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+env:
+  OMP_NUM_THREADS: '2'
+  OPENBLAS_NUM_THREADS: '2'
+  MKL_NUM_THREADS: '2'
+  PYTHONUNBUFFERED: '1'
+jobs:
+  learn:
+    runs-on: ubuntu-latest
+    timeout-minutes: 110
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        include:
+          - bet: wide
+            k: 2
+          - bet: wide
+            k: 3
+          - bet: wide
+            k: 4
+          - bet: wide
+            k: 5
+          - bet: wide
+            k: 6
+          - bet: wide
+            k: 7
+          - bet: wide
+            k: 8
+          - bet: 2shatan
+            k: 2
+          - bet: 2shatan
+            k: 3
+          - bet: 2shatan
+            k: 4
+          - bet: 2shatan
+            k: 5
+          - bet: 2shatan
+            k: 6
+          - bet: 2shatan
+            k: 7
+          - bet: 2shatan
+            k: 8
+          - bet: 2shatan
+            k: 9
+          - bet: 2shatan
+            k: 10
+          - bet: 2shafuku
+            k: 2
+          - bet: 2shafuku
+            k: 3
+          - bet: 2shafuku
+            k: 4
+          - bet: 2shafuku
+            k: 5
+          - bet: 2shafuku
+            k: 6
+          - bet: 2shafuku
+            k: 7
+          - bet: 2shafuku
+            k: 8
+          - bet: 3renpuku
+            k: 2
+          - bet: 3renpuku
+            k: 3
+          - bet: 3renpuku
+            k: 4
+          - bet: 3renpuku
+            k: 5
+          - bet: 3renpuku
+            k: 6
+          - bet: 3renpuku
+            k: 7
+          - bet: 3renpuku
+            k: 8
+          - bet: 3renpuku
+            k: 9
+          - bet: 3renpuku
+            k: 10
+          - bet: 3renpuku
+            k: 11
+          - bet: 3renpuku
+            k: 12
+          - bet: 3rentan
+            k: 2
+          - bet: 3rentan
+            k: 3
+          - bet: 3rentan
+            k: 4
+          - bet: 3rentan
+            k: 5
+          - bet: 3rentan
+            k: 6
+          - bet: 3rentan
+            k: 7
+          - bet: 3rentan
+            k: 8
+          - bet: 3rentan
+            k: 9
+          - bet: 3rentan
+            k: 10
+          - bet: 3rentan
+            k: 11
+          - bet: 3rentan
+            k: 12
+          - bet: 3rentan
+            k: 15
+          - bet: 3rentan
+            k: 18
+          - bet: 3rentan
+            k: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            research/finals_only_20261203
+            research/finals_points_20261204
+            research/finals_relationship_v5
+            research/finals_joint_v6
+            research/finals_set_v7
+          fetch-depth: 1
+          lfs: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install numpy==1.26.4 scipy==1.13.1 scikit-learn==1.5.2 joblib==1.4.2
+      - run: python -m py_compile research/finals_set_v7/set_learning.py
+      - run: python -u research/finals_set_v7/set_learning.py --self-test
+      - uses: actions/download-artifact@v4
+        with:
+          name: relationship-prepared
+          path: relationship_prepared
+          github-token: ${{ github.token }}
+          run-id: 47229293094
+      - uses: actions/download-artifact@v4
+        with:
+          name: relationship-role-conditional
+          path: v5_validation
+          github-token: ${{ github.token }}
+          run-id: 47229293094
+      - uses: actions/download-artifact@v4
+        with:
+          name: finals-v5-relationship-report
+          path: v5_final
+          github-token: ${{ github.token }}
+          run-id: 47229293094
+      - run: python -u research/finals_set_v7/set_learning.py --bet ${{ matrix.bet }} --k ${{ matrix.k }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: set-${{ matrix.bet }}-${{ matrix.k }}
+          path: set_output/
+          if-no-files-found: warn
+  combine:
+    needs: learn
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            research/finals_only_20261203
+            research/finals_points_20261204
+            research/finals_relationship_v5
+            research/finals_joint_v6
+            research/finals_set_v7
+          fetch-depth: 1
+          lfs: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install numpy==1.26.4 scipy==1.13.1 scikit-learn==1.5.2 joblib==1.4.2
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: set-*
+          path: all_sets
+          merge-multiple: false
+      - run: python -u research/finals_set_v7/set_learning.py --combine
+      - uses: actions/upload-artifact@v4
+        with:
+          name: finals-v7-fixed-count-summary
+          path: set_output/summary.json
+          if-no-files-found: error
