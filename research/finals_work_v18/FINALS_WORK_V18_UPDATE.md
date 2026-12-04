@@ -15,9 +15,9 @@ repo https://github.com/yuhevita-wq/keirin-market-analysis-
 V18研究ソース固定コミット: bafb4d5beea51d3d396d45f0a8ee046362ad8dc8
 V17修正版コミット: ffd62c9fe1a054b09478777fcd6f915e1e937413
 V11ソース固定コミット: 9ee9dc603bbe3564e27a2b2ede60c2b6f57398b9
-新しい推論専用adapter固定コミット: 5f308437960762f9c7f293964d381f682320f382
+新しい推論専用adapter固定コミット: 6cf3626e450fe8f2e3c3175747e42994999855f6
 adapter: research/finals_work_v18/infer.py
-https://github.com/yuhevita-wq/keirin-market-analysis-/blob/5f308437960762f9c7f293964d381f682320f382/research/finals_work_v18/infer.py
+https://github.com/yuhevita-wq/keirin-market-analysis-/blob/6cf3626e450fe8f2e3c3175747e42994999855f6/research/finals_work_v18/infer.py
 Python 3.11 / numpy 1.26.4 / scipy 1.13.1 / scikit-learn 1.5.2 / joblib 1.4.2。
 全import依存ディレクトリを構造を保持して配置。Pythonサーバー側で信頼済みjoblibをロードする。ブラウザ上の簡略モデルへの変換は不可。
 
@@ -75,8 +75,8 @@ adapter出力には tickets,point_count,stake_yen,forced_minimum,probability_mas
 還元なし回収率137.1389857%、最大払戻除外の純利益 -8615円、最良日除外 -12465円。
 開発2期間は70.0084%、95.9333%。最終検証は既に繰り返し使用した期間であり、未見の独立検証ではない。採用はユーザーの研究判断であり、頑健な黒字モデルとして確定したわけではない。G1/G2/G3への有効性未検証。
 推論adapterの固定fixture照合:
-https://github.com/yuhevita-wq/keirin-market-analysis-/actions/runs/47362899935
-このジョブはラベル無しV2/V5出力からV6/V9/V10/V17/V18を呼び、324Rの保存済み組番と収支を照合する。成果物 finals-v18-work-parity の parity.json を取得し、結果を確認する。作成時は起動確認のみ、完了未確認。これはライブ出走表取得からV5までの完全再現ではない。差異は記録し、公開の追加必須監査条件は設けない（モデルを実際にロードできず全件未計算の状態は正常動作としない）。
+https://github.com/yuhevita-wq/keirin-market-analysis-/actions/runs/47363231588
+このジョブはラベル無しV2/V5出力からV6/V9/V10/V17/V18を呼び、324Rの保存済み組番と収支を照合する。成果物 finals-v18-work-parity の parity.json を取得し、結果を確認する。初回はV10 policyのtuple/list型の比較で停止。値や学習モデルを変えずJSON正規化する修正を適用済み。修正版は起動確認のみ、完了未確認。これはライブ出走表取得からV5までの完全再現ではない。差異は記録し、公開の追加必須監査条件は設けない（モデルを実際にロードできず全件未計算の状態は正常動作としない）。
 
 ## 5. 既存アプリ更新時の確認
 1. 現行アプリのソースとデプロイを特定し、更新前のコミット、モデル、画面動作を控える。既存V2/V5の履歴修復と未来レースの取得処理を壊さない。
