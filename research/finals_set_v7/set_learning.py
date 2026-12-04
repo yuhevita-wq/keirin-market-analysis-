@@ -167,39 +167,58 @@ def scores(model,X,p):
  # Blends use centered/scaled scores within the candidate set; stable exchange
  # uses absolute logit offsets from calibrated binary models.
  return {"coverage":p,"log":l,"tree":t,"pair":rank,"blend":.5*z+.25*l+.25*t}
+def score_one(model,X,p,mode):
+ if mode=="log":return model["log"].decision_function(X)
+ if mode=="tree":return model["tree"].decision_function(X)
+ if mode=="pair":return model["pair"].decision_function(X)
+ z=np.log(np.clip(p,1e-6,1-1e-6)/np.clip(1-p,1e-6,1))
+ return .5*z+.25*model["log"].decision_function(X)+.25*model["tree"].decision_function(X)
 def exchange(r,k,S,model,mode,phase):
- # Beam of high-scoring sets. Evaluate replacements at each position; all
- # candidate tickets are eligible (for large fields deterministic rotating
- # random pool plus high probability tickets). Exact k, no duplicates.
+ # Budgeted beam search, not just a prefix or a single greedy path.
+ # At every round every position can be replaced by any unselected ticket.
+ # High-probability and random replacements plus occasional double exchanges.
+ # Large spaces are sampled rather than falsely claimed exhaustive.
  g=rng_for(r,k,phase+mode)
- X,p=describe(r,S);sc=scores(model,X,p)[mode]
+ X,p=describe(r,S);sc=score_one(model,X,p,mode)
  order=np.argsort(-sc,kind="stable")
  beam=[key(S[i]) for i in order[:3]]
  best=beam[0];bestscore=float(sc[order[0]]);visited=set(map(key,S));evaluated=len(S)
+ n=r["n"];universe=np.arange(n)
  for round_i in range(3):
-  n=r["n"];pool=np.arange(n)
-  if n>80:
-   high=np.unique(np.r_[r["base_orders"]["v2"][:32],r["base_orders"]["v5"][:32],r["base_orders"]["rider1"][:16]])
-   other=np.setdiff1d(pool,high);pool=np.unique(np.r_[high,g.choice(other,min(32,len(other)),replace=False)])
   cand={}
   for a in beam:
-   rest=np.setdiff1d(pool,a)
+   rest=np.setdiff1d(universe,a)
+   if not len(rest):continue
+   high=rest[np.argsort(-r["p5"][rest],kind="stable")[:min(12,len(rest))]]
+   # Reserve slots for every position of every beam member.
    for i in range(k):
     prefix=a[:i]+a[i+1:]
-    for z in rest:
+    choices=np.unique(np.r_[g.choice(high,min(2,len(high)),replace=False),
+                          g.choice(rest,min(3,len(rest)),replace=False)])
+    for z in choices:
      t=key(prefix+(int(z),))
      if t not in visited:cand[t]=None
+   # Multi-position moves can cross local maxima; no forced diversity.
+   for _ in range(12):
+    cnt=min(2,len(rest),k)
+    keep=np.delete(np.asarray(a),g.choice(k,cnt,replace=False))
+    t=key(np.r_[keep,g.choice(rest,cnt,replace=False,p=normalize(np.maximum(r["p5"][rest],1e-12)))])
+    if t not in visited:cand[t]=None
   if not cand:break
-  cc=list(cand);vals=[]
-  for start in range(0,len(cc),128):
-   A=np.asarray(cc[start:start+128],np.int32);xx,pp=describe(r,A)
-   vals.extend(scores(model,xx,pp)[mode].tolist())
+  cc=list(cand)
+  # Fixed computational budget; all tickets remain eligible through random
+  # draws. Record actual evaluated sets, not a theoretical search count.
+  if len(cc)>224:cc=[cc[i] for i in sorted(g.choice(len(cc),224,replace=False))]
+  vals=[]
+  for start in range(0,len(cc),64):
+   A=np.asarray(cc[start:start+64],np.int32);xx,pp=describe(r,A)
+   vals.extend(score_one(model,xx,pp,mode).tolist())
   evaluated+=len(cc);visited.update(cc)
   order=np.argsort(-np.asarray(vals),kind="stable")
   new=[cc[i] for i in order[:3]]
   if vals[order[0]]>bestscore+1e-8:best=new[0];bestscore=float(vals[order[0]])
-  else:break
-  beam=new
+  # Continue exploring alternate beams even if a round has no improvement.
+  beam=[best]+[a for a in new if a!=best][:2]
  return best,evaluated
 def predict(rows,k,models,phase):
  records={m:[] for m in METHODS};audit=Counter();start=time.monotonic()
