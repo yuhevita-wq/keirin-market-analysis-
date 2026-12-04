@@ -1,7 +1,7 @@
 """V6: joint combination / variable count research, every final, five separate bets.
 Outcome-only ranking and hit calibration; historical realized payouts used solely
 to select/validate policies, never as an input to a race's ranking or prediction.
-95% return incl. specified rebate is a research constraint, not a guarantee."""
+Maximize repeatable net profit per final while reporting hit-rate tradeoffs. No fixed ROI target."""
 import argparse,math,json,itertools,sys,time,hashlib
 from collections import Counter,defaultdict
 from pathlib import Path
@@ -16,7 +16,6 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"finals_relationship_v
 import learn as prior
 v=prior.v
 OUT=Path("joint_output")
-TARGET=95.
 SEED=1206
 BETS=list(v.BETS)
 MAXN={"wide":36,"2shafuku":36,"2shatan":72,"3renpuku":84,"3rentan":504}
@@ -205,7 +204,9 @@ def quick(pack,spec,rebate,ks=None,subset=None):
  mask=np.ones(len(ks),bool) if subset is None else subset
  valid=pack["valid"]&mask;stake=float(100*ks[valid].sum());p=float(pay[valid].sum())
  return {"races":int(mask.sum()),"cash_races":int(valid.sum()),"hit_rate":float(hit[mask].mean()),"mean_count":float(ks[mask].mean()),"roi":100*p/stake if stake else None,
-  "roi_with_points":100*p/stake+100*rebate if stake else None,"stake":stake,"payout":p}
+  "roi_with_points":100*p/stake+100*rebate if stake else None,"stake":stake,"payout":p,
+  "net_profit":p-stake*(1-rebate),"net_per_cash_race":(p-stake*(1-rebate))/int(valid.sum()) if valid.any() else None,
+  "net_per_cash_race_without_largest_payout":(p-stake*(1-rebate)-float(pay[valid].max()))/int(valid.sum()) if valid.any() else None}
 def key(s):
  return "|".join(map(str,s))
 def frontier(records,field):
@@ -226,33 +227,62 @@ def screen(pack,b,rebate):
   s=quick(pack,spec,rebate);records.append({"spec":list(spec),"train":s})
  assert all(r["train"]["cash_races"]>0 for r in records)
  # Freeze shortlist using only earlier policy-development dates. Keep
- # per-family high-return and high-hit target-feasible candidates, plus
- # broad tradeoff across hit-rate bands; no late-test selection.
+ # per-family high-profit, high-return and high-hit profitable candidates,
+ # plus tradeoffs across hit-rate bands; no late-test selection.
  keep={}
  def add(r):keep[key(r["spec"])]=r
  by=defaultdict(list)
  for r in records:by[tuple(r["spec"][:3])].append(r)
  for rs in by.values():
   for r in sorted(rs,key=lambda r:(-r["train"]["roi_with_points"],-r["train"]["hit_rate"],r["train"]["mean_count"]))[:5]:add(r)
-  eligible=[r for r in rs if r["train"]["roi_with_points"]>=TARGET]
-  for r in sorted(eligible,key=lambda r:(-r["train"]["hit_rate"],r["train"]["mean_count"],-r["train"]["roi_with_points"]))[:5]:add(r)
+  for r in sorted(rs,key=lambda r:(-r["train"]["net_per_cash_race"],-r["train"]["hit_rate"],r["train"]["mean_count"]))[:10]:add(r)
+  for r in sorted(rs,key=lambda r:(-r["train"]["net_per_cash_race_without_largest_payout"],-r["train"]["hit_rate"]))[:5]:add(r)
+  eligible=[r for r in rs if r["train"]["net_profit"]>0]
+  for r in sorted(eligible,key=lambda r:(-r["train"]["hit_rate"],-r["train"]["net_per_cash_race"],r["train"]["mean_count"]))[:10]:add(r)
   bins=defaultdict(list)
   for r in rs:bins[int(r["train"]["hit_rate"]*20)].append(r)
-  for rs2 in bins.values():add(max(rs2,key=lambda r:r["train"]["roi_with_points"]))
+  for rs2 in bins.values():
+   add(max(rs2,key=lambda r:r["train"]["roi_with_points"]))
+   add(max(rs2,key=lambda r:r["train"]["net_per_cash_race"]))
+   add(max(rs2,key=lambda r:r["train"]["net_per_cash_race_without_largest_payout"]))
  # Include every fixed-count V2 and V5 baseline even if screened out.
  for r in records:
   if r["spec"][0] in ("v2","v5") and r["spec"][1]=="fixed":add(r)
- print("POLICY SCREEN",b,len(records),"shortlist",len(keep),"train target count",sum(r["train"]["roi_with_points"]>=TARGET for r in records),flush=True)
+ print("POLICY SCREEN",b,len(records),"shortlist",len(keep),"train positive-profit count",sum(r["train"]["net_profit"]>0 for r in records),flush=True)
  return records,list(keep.values())
+def robust_profit(r):
+ return min(r["train"]["net_per_cash_race"],r["validation"]["net_per_cash_race"])
+def robust_hit(r):
+ return min(r["train"]["hit_rate"],r["validation"]["hit_rate"])
 def choose(records):
- eligible=[r for r in records if min(r["train"]["roi_with_points"],r["validation"]["roi_with_points"])>=TARGET]
- if eligible:
-  # Maximize lower of two observed hit rates, then average hit, then count.
-  best=max(eligible,key=lambda r:(min(r["train"]["hit_rate"],r["validation"]["hit_rate"]),(r["train"]["hit_rate"]+r["validation"]["hit_rate"])/2,-r["validation"]["mean_count"]))
- else:
-  # Explicitly label failure. Do not lower goal or discard any race.
-  best=max(records,key=lambda r:(min(r["train"]["roi_with_points"],r["validation"]["roi_with_points"]),min(r["train"]["hit_rate"],r["validation"]["hit_rate"]),-r["validation"]["mean_count"]))
- return best,len(eligible)
+ assert records and all(r["train"]["cash_races"]>0 and r["validation"]["cash_races"]>0 for r in records)
+ # Primary policy: maximize the weaker-period net profit per race. An actual
+ # positive profit in both periods is the success criterion, not a fixed ROI
+ # target. Hit rate breaks ties; a separate highest-hit profitable policy is
+ # retained so this tradeoff is visible and not hidden by an arbitrary weight.
+ eligible=[r for r in records if robust_profit(r)>0]
+ best=max(records,key=lambda r:(robust_profit(r),robust_hit(r),min(r["train"]["roi_with_points"],r["validation"]["roi_with_points"]),-r["validation"]["mean_count"]))
+ highest_hit=max(eligible,key=lambda r:(robust_hit(r),robust_profit(r),-r["validation"]["mean_count"])) if eligible else None
+ return best,len(eligible),highest_hit
+def profit_frontier(records):
+ # Nondominated weaker-period net profit versus weaker-period hit rate.
+ # Both axes are computed only from development/validation, never holdout.
+ front=[];best=-math.inf
+ for r in sorted(records,key=lambda r:(-robust_hit(r),-robust_profit(r),r["validation"]["mean_count"])):
+  profit=robust_profit(r)
+  if profit>best:
+   front.append({"spec":r["spec"],"worst_period_net_per_race":profit,"worst_period_hit_rate":robust_hit(r),"train":r["train"],"validation":r["validation"]})
+   best=profit
+ return front
+def test_policy_selection():
+ def rec(name,p1,p2,h1,h2):
+  def met(p,h):return {"cash_races":100,"net_per_cash_race":p,"net_profit":100*p,"hit_rate":h,"roi_with_points":100+p,"mean_count":2.}
+  return {"spec":[name],"train":met(p1,h1),"validation":met(p2,h2)}
+ a=rec("loss",100,-2,.9,.9);b=rec("profit",5,4,.2,.3);c=rec("high_hit",2,3,.8,.7)
+ best,n,hit=choose([a,b,c]);assert best is b and n==2 and hit is c
+ best,n,hit=choose([a]);assert best is a and n==0 and hit is None
+ assert len(profit_frontier([a,b,c]))==3
+ print("POLICY SELECTION SELF-TEST PASSED",flush=True)
 def detail(pack,spec,rebate,ks=None):
  ks=apply(pack,spec) if ks is None else ks;d=pack["data"][spec[0]];i=pack["ix"];hit=d["hit"][i,ks-1];pay=d["pay"][i,ks-1]
  s=quick(pack,spec,rebate,ks);daily=defaultdict(lambda:[0.,0.]);monthly=defaultdict(lambda:[0.,0.]);rows=[]
@@ -285,39 +315,41 @@ def main(b):
  p1=pack(c1,b);p2=pack(c2,b);rebate=0 if b=="wide" else .05
  all_records,shortlist=screen(p1,b,rebate)
  for r in shortlist:r["validation"]=quick(p2,r["spec"],rebate)
- best,npass=choose(shortlist)
+ best,npass,hit_policy=choose(shortlist)
  # Compare and freeze independently selected plain-probability policy.
  baseline_pool=[r for r in shortlist if r["spec"][0] in ("v2","v5") and r["spec"][1]=="fixed"]
- fixed,nfixed=choose(baseline_pool)
- frozen={"selected":best,"target_pass_count":npass,"fixed_baseline":fixed,"fixed_pass_count":nfixed,"target":TARGET,
+ fixed,nfixed,_=choose(baseline_pool)
+ frozen={"selected":best,"profitable_policy_count":npass,"highest_hit_profitable_policy":hit_policy,"fixed_baseline":fixed,"fixed_profitable_count":nfixed,"objective":"maximize minimum development/validation net profit per final; hit rate as tie-breaker; separate highest-hit profitable alternative",
   "policy_grid_count":len(all_records),"shortlist_count":len(shortlist),"calibration_train":cm1,"calibration_validation":cm2,
-  "validation_frontier":frontier(shortlist,"validation"),"manifest":manifest}
+  "validation_frontier":frontier(shortlist,"validation"),"robust_profit_hit_frontier":profit_frontier(shortlist),"manifest":manifest}
  write(OUT/f"{b}_frozen.json",frozen);write(OUT/f"{b}_policy_search.json",{"development_grid":all_records,"shortlist":shortlist})
- print("FROZEN",b,best,"target_pass_count",npass,"fixed",fixed,flush=True)
+ print("FROZEN",b,best,"profitable_policy_count",npass,"highest_hit",hit_policy,"fixed",fixed,flush=True)
  # Historical test accessed only after policy freeze. It has already been
  # inspected in earlier rounds and is NOT an untouched independent test.
  rank_final=fit_rank(f0+f1+f2);count_final=fit_count(c0+c1+c2,b)
  ch=curves(fh,b,rank_final);cmh=calibrate(ch,b,count_final);ph=pack(ch,b)
  selected,rows=detail(ph,best["spec"],rebate)
  fixed_test,_=detail(ph,fixed["spec"],rebate)
+ highest_hit_test,highest_hit_rows=detail(ph,hit_policy["spec"],rebate) if hit_policy is not None else (None,None)
+ if highest_hit_rows is not None:write(OUT/f"{b}_highest_hit_race_predictions.json",highest_hit_rows)
  same_ks=apply(ph,best["spec"]);same_v2,_=detail(ph,("v2","fixed","raw",1),rebate,same_ks);same_v5,_=detail(ph,("v5","fixed","raw",1),rebate,same_ks)
  # All feasible fixed counts for every ranking family, to expose actual tradeoffs.
  test_grid={}
  for m in modes(b):
   test_grid[m]={str(k):quick(ph,(m,"fixed","raw",k),rebate) for k in range(1,int(ph["n"].max())+1)}
  result={"bet":b,"rebate":rebate,"frozen":frozen,"holdout":selected,"holdout_fixed_baseline":fixed_test,"holdout_same_count_v2":same_v2,"holdout_same_count_v5":same_v5,"holdout_calibration":cmh,
- "holdout_fixed_curves":test_grid,"holdout_target_met":selected["roi_with_points"]>=TARGET,"all_stages_target_met":npass>0 and selected["roi_with_points"]>=TARGET,
+ "holdout_fixed_curves":test_grid,"holdout_highest_hit_profitable_policy":highest_hit_test,"holdout_profitable":selected["profit"]>0,"all_stages_profitable":npass>0 and selected["profit"]>0,
  "seconds":time.monotonic()-start,"limits":["All finals receive at least one ticket in each independent bet-type study. No skip, no fixed axis.",
- "95% includes 5% points for four bet types and no points for wide; 95% is still a 5% net loss before other costs.",
+ "Net profit includes 5% points for four bet types and zero for wide. Zero profit is not a success; no fixed ROI target.",
  "No pre-deadline odds or payout inputs; realized payouts used to select policy on earlier data and for evaluation only. This is not a live odds-aware system.",
  "V2 probabilities used for earliest ranking seed because no V5 OOF exists there. V5 correction selected using earlier validation folds; comparisons are not fully nested.",
  "2026H2 test is previously inspected, not a fresh untouched test. G1/G2/G3 not represented in that test.",
  "Ranking families and threshold grids are research design choices, not exhaustive enumeration of every possible ticket subset. No arbitrary maximum count below field size.",
- "No minimum hit-rate specified; maximize robust hit rate subject to both development and validation point-estimate return >=95%. Bootstrap uncertainty reported, not guaranteed.",
+ "No minimum hit rate specified. Maximize weaker-period net profit per final; preserve a separate highest-hit positive-profit policy and profit/hit frontier. Bootstrap uncertainty and outlier dependence reported, not guaranteed.",
  "Independent five-bet comparison, not combined portfolio; missing payout records excluded only from financial metric and explicitly counted."]}
  write(OUT/f"{b}_report.json",result);write(OUT/f"{b}_race_predictions.json",rows)
  joblib.dump({"rank":rank_final,"count":count_final,"policy":best["spec"],"manifest":manifest},OUT/f"{b}_model.joblib",compress=3)
- print("COMPLETE",b,{k:selected[k] for k in ("races","cash_races","hit_rate","mean_count","roi_with_points","roi_ci_day_bootstrap","max_daily_drawdown")},result["all_stages_target_met"],flush=True)
+ print("COMPLETE",b,{k:selected[k] for k in ("races","cash_races","hit_rate","mean_count","roi_with_points","profit","net_per_cash_race","roi_ci_day_bootstrap","max_daily_drawdown")},result["all_stages_profitable"],flush=True)
 def combine():
  allr={}
  for b in BETS:
@@ -327,9 +359,10 @@ def combine():
  assert len({r["frozen"]["manifest"]["prepared_sha256"] for r in allr.values()})==1
  write(OUT/"summary.json",allr)
  print("ALL FIVE COMPLETE",flush=True)
- for b,r in allr.items():print("SUMMARY",b,r["frozen"]["selected"]["spec"],r["frozen"]["target_pass_count"],r["holdout"]["hit_rate"],r["holdout"]["mean_count"],r["holdout"]["roi_with_points"],r["all_stages_target_met"],flush=True)
+ for b,r in allr.items():print("SUMMARY",b,r["frozen"]["selected"]["spec"],r["frozen"]["profitable_policy_count"],r["holdout"]["hit_rate"],r["holdout"]["mean_count"],r["holdout"]["roi_with_points"],r["all_stages_profitable"],flush=True)
 if __name__=="__main__":
- p=argparse.ArgumentParser();p.add_argument("--bet",choices=BETS);p.add_argument("--combine",action="store_true");a=p.parse_args()
- if a.combine:combine()
+ p=argparse.ArgumentParser();p.add_argument("--bet",choices=BETS);p.add_argument("--combine",action="store_true");p.add_argument("--self-test",action="store_true");a=p.parse_args()
+ if a.self_test:test_policy_selection()
+ elif a.combine:combine()
  elif a.bet:main(a.bet)
  else:p.error("specify bet or combine")
