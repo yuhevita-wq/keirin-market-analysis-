@@ -29,7 +29,7 @@ def normalized(z):
  z=np.asarray(z,dtype=float);return z/max(float(z.sum()),1e-30)
 def softmax(z):return np.exp(z-logsumexp(z))
 def safe(z):return np.where(np.isfinite(z),z,0.)
-def describe(a):
+def describe(a,feature_family=None):
  r=a["r"];es=r["es"];lm=r["lm"];cars=sorted(es);ix={c:i for i,c in enumerate(cars)}
  q=np.asarray(a["q"],float);p=np.asarray(a["p"],float);cs=np.asarray(a["c"],int)
  assert len(cs)==len(q)==len(p) and np.isclose(q.sum(),1)
@@ -66,6 +66,7 @@ def describe(a):
  for f,g in group.items():
   m=np.bincount(g,weights=q);m0=np.bincount(g,weights=p,minlength=len(m))
   mass[f]=m
+  if f!=feature_family:continue
   cond=q/np.maximum(m[g],1e-15);cond0=p/np.maximum(m0[g],1e-15)
   count=np.bincount(g,minlength=len(m))[g]
   xx[f]=np.column_stack((x,m[g],m0[g],np.log(np.maximum(cond,1e-15)),np.log(np.maximum(cond0,1e-15)),count,
@@ -197,7 +198,9 @@ def pool_metrics(rows):
   "mean_patterns":float(np.mean([x["patterns"] for x in rows])),
   "favorite_lost_races":int(fav.sum()),"favorite_lost_capture":float(h[fav].mean()) if fav.any() else None,
   "favorite_lost_equal_size_baseline":float(base[fav].mean()) if fav.any() else None,
-  "newly_captured_vs_equal_size":int(((h==1)&(base==0)).sum()),"lost_vs_equal_size":int(((h==0)&(base==1)).sum())}
+  "newly_captured_vs_equal_size":int(((h==1)&(base==0)).sum()),"lost_vs_equal_size":int(((h==0)&(base==1)).sum()),
+  "mean_learned_only_tickets":float(np.mean([x["learned_only_ticket_count"] for x in rows])),
+  "learned_only_capture_count":sum(x["learned_only_true_ticket"] for x in rows)}
 def summarize_bet(r,prov,b,maps):
  tickets,inc=maps[b];chosen=np.unique(inc[list(prov)].ravel());assert len(chosen)>0
  hit=bool(np.isin(inc[r["y"]],chosen).any())
@@ -214,7 +217,9 @@ def summarize_bet(r,prov,b,maps):
   "favorite_lost":bool(r["g"]["winner"][r["y"]]!=r["favorite"]),"winner_branches":len(np.unique(r["g"]["winner"][selected_scenarios])),
   "patterns":len(np.unique(r["g"]["pattern"][selected_scenarios])),
   "candidate_tickets":[{"ticket":list(tickets[t]),"sources":sorted(reasons[int(t)])} for t in chosen],
-  "true_ticket_present":bool(hit),"podium_pool_size":len(prov),"podium_universe":len(r["q"])}
+  "true_ticket_present":bool(hit),"podium_pool_size":len(prov),"podium_universe":len(r["q"]),
+  "learned_only_ticket_count":sum(all(w.startswith("learned:") for w in why) for why in reasons.values()),
+  "learned_only_true_ticket":bool(any(int(t) in reasons and all(w.startswith("learned:") for w in reasons[int(t)]) for t in inc[r["y"]]) and not any(int(t) in reasons and any(not w.startswith("learned:") for w in reasons[int(t)]) for t in inc[r["y"]]))}
 def combine(fs,manifest):
  f0,f1,f2,hold=fs
  rows=[f1,f2,hold];experts={};reports={}
@@ -260,7 +265,7 @@ def selftest():
 def main():
  p=argparse.ArgumentParser();p.add_argument("--family",choices=FAMILIES);p.add_argument("--kind",choices=("linear","tree"));p.add_argument("--combine",action="store_true");p.add_argument("--self-test",action="store_true");a=p.parse_args()
  if a.self_test:selftest();return
- fs,manifest=j.load();fs=[[describe(r) for r in f] for f in fs]
+ fs,manifest=j.load();fs=[[describe(r,a.family if not a.combine else None) for r in f] for f in fs]
  print("DATA",manifest,"podium_rows",[sum(len(r["q"]) for r in f) for f in fs],flush=True)
  if a.combine:combine(fs,manifest)
  elif a.family and a.kind:model_study(a.family,a.kind,fs,manifest)
