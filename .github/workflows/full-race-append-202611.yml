@@ -1,0 +1,85 @@
+name: Append November 2026 full race archive
+on:
+  push:
+    branches: [data/full-race-rebuild-20261129]
+    paths: ['.github/workflows/full-race-append-202611.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: haruq-full-race-collection
+  cancel-in-progress: false
+jobs:
+  m202611:
+    name: 2026-11
+    uses: ./.github/workflows/full-race-month-worker.yml
+    with:
+      month: '2026-11'
+  catalog:
+    name: Verify full archive and build permanent index
+    needs: m202611
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      PYTHONPATH: src
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            odds_market
+            src
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install requests beautifulsoup4 lxml
+      - name: Verify all ciphertext assets, unique IDs and catalog
+        run: |
+          python -u - <<'PY'
+          import calendar,json,os,hashlib
+          from pathlib import Path
+          from collections import Counter
+          from datetime import date,timedelta
+          from odds_market import full_race_collect as c
+          months=[f"{y}-{n:02d}" for y,k in [(2025,12),(2026,11)] for n in range(1,k+1)]
+          s=c.api();seen=set();records=[];market=Counter();failures=0
+          for month in months:
+              rel=c.release(s,month);assets=c.assets(s,rel)
+              manifests=sorted((a for n,a in assets.items() if n.startswith("month-"+month+"-") and n.endswith(".json")),key=lambda a:a["id"],reverse=True)
+              valid=None
+              for a in manifests:
+                  candidate=json.loads(c.read(s,a))
+                  if candidate.get("schema")=="haruq_full_race_month_v1" and candidate.get("month")==month and candidate.get("complete_calendar") and candidate.get("release_id")==rel["id"]:
+                      valid=(a,candidate);break
+              if valid is None:raise RuntimeError("Missing complete-calendar manifest "+month)
+              manifest,obj=valid
+              d0=date.fromisoformat(month+"-01")
+              expected=[str(d0+timedelta(days=i)) for i in range(calendar.monthrange(d0.year,d0.month)[1])]
+              if [x["date"] for x in obj["days"]]!=expected:raise ValueError("calendar mismatch "+month)
+              month_ids=set();mc=Counter()
+              for d in obj["days"]:
+                  if not c.valid_checkpoint(s,d,assets,d["date"]):raise ValueError("invalid checkpoint "+d["date"])
+                  ids=set(d["race_ids"])
+                  if len(ids)!=d["complete_races"] or seen.intersection(ids) or month_ids.intersection(ids):raise ValueError("duplicate race ID "+d["date"])
+                  month_ids.update(ids);mc.update(d["market_rows"])
+              if len(month_ids)!=obj["complete_races"] or dict(mc)!=obj["market_rows"] or sum(len(d["failures"]) for d in obj["days"])!=obj["remaining_failures"]:raise ValueError("manifest counts mismatch "+month)
+              seen.update(month_ids);market.update(mc);failures+=obj["remaining_failures"]
+              records.append({"month":month,"release_id":rel["id"],"manifest_asset_id":manifest["id"],"manifest_asset_name":manifest["name"],"complete_races":len(month_ids),"remaining_failures":obj["remaining_failures"],"market_rows":dict(mc),"days":obj["days"]})
+              print(month,len(month_ids),"unresolved",obj["remaining_failures"],flush=True)
+          out=Path("catalog-audit");out.mkdir(exist_ok=True)
+          run=os.environ["GITHUB_RUN_ID"]+"-"+os.environ["GITHUB_RUN_ATTEMPT"]
+          index={"schema":"haruq_full_race_catalog_v1","scope":"2025-01..2026-11","months":records,"totals":{"complete_races":len(seen),"remaining_failures":failures,"market_rows":dict(market)},"cipher":"CMS AES-256-GCM DER","public_cert":"odds_market/vault_public_cert.pem","price_phase":"final","history_joined":False,"duplicate_race_ids":0,"ciphertext_readback_verified":True}
+          p=out/f"full-race-catalog-{run}.json";c.dump(p,index)
+          rel=c.release(s,"index");asset=c.upload(s,rel,p)
+          print(json.dumps({"catalog_release_id":rel["id"],"catalog_asset_id":asset["id"],"totals":index["totals"]},ensure_ascii=False),flush=True)
+          with open(os.environ["GITHUB_STEP_SUMMARY"],"a",encoding="utf-8") as f:
+              f.write(f"Verified months: {len(records)} / races: {len(seen)} / unresolved: {failures}\n\nCatalog release ID: {rel['id']}\n")
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: full-race-archive-catalog
+          path: catalog-audit/
+          if-no-files-found: warn
+          retention-days: 90
