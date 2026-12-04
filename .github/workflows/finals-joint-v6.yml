@@ -1,0 +1,94 @@
+name: Finals V6 joint combination and count research
+on:
+  push:
+    branches: [research/finals-joint-points-v6]
+    paths:
+      - 'research/finals_joint_v6/**'
+      - '.github/workflows/finals-joint-v6.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+env:
+  OMP_NUM_THREADS: '2'
+  OPENBLAS_NUM_THREADS: '2'
+  MKL_NUM_THREADS: '2'
+  PYTHONUNBUFFERED: '1'
+jobs:
+  learn:
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        bet: [wide, 2shatan, 2shafuku, 3renpuku, 3rentan]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            research/finals_only_20261203
+            research/finals_points_20261204
+            research/finals_relationship_v5
+            research/finals_joint_v6
+          fetch-depth: 1
+          lfs: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install numpy==1.26.4 scipy==1.13.1 scikit-learn==1.5.2 joblib==1.4.2
+      - run: python -m py_compile research/finals_joint_v6/train.py
+      - uses: actions/download-artifact@v4
+        with:
+          name: relationship-prepared
+          path: relationship_prepared
+          github-token: ${{ github.token }}
+          run-id: 47229293094
+      - uses: actions/download-artifact@v4
+        with:
+          name: relationship-role-conditional
+          path: v5_validation
+          github-token: ${{ github.token }}
+          run-id: 47229293094
+      - uses: actions/download-artifact@v4
+        with:
+          name: finals-v5-relationship-report
+          path: v5_final
+          github-token: ${{ github.token }}
+          run-id: 47229293094
+      - run: python -u research/finals_joint_v6/train.py --bet ${{ matrix.bet }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: joint-${{ matrix.bet }}
+          path: joint_output/
+          if-no-files-found: warn
+  combine:
+    needs: learn
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            research/finals_only_20261203
+            research/finals_points_20261204
+            research/finals_relationship_v5
+            research/finals_joint_v6
+          fetch-depth: 1
+          lfs: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install numpy==1.26.4 scipy==1.13.1 scikit-learn==1.5.2 joblib==1.4.2
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: joint-*
+          path: all_joint
+          merge-multiple: false
+      - run: python -u research/finals_joint_v6/train.py --combine
+      - uses: actions/upload-artifact@v4
+        with:
+          name: finals-v6-summary
+          path: joint_output/summary.json
+          if-no-files-found: error
