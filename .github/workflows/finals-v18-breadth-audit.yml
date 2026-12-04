@@ -1,0 +1,46 @@
+name: V18 policy196 breadth diagnostic
+on:
+  push:
+    branches: [research/finals-v18-breadth-audit]
+    paths: ['.github/workflows/finals-v18-breadth-audit.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: finals-v18-calibration-3rentan
+          path: v18
+          github-token: ${{ github.token }}
+          run-id: 47355030482
+      - run: |
+          python - <<'PY'
+          import json, collections, statistics
+          from pathlib import Path
+          rr=json.loads(Path("v18/holdout_policy196.json").read_text())
+          assert len(rr)==324 and sum(x["k"] for x in rr)==2583
+          def metrics(r):
+              st=sum(x["stake"] for x in r);pay=sum(x["payout"] for x in r);net=pay-.95*st
+              day=collections.defaultdict(float)
+              for x in r:day[x["date"]]+=x["payout"]-.95*x["stake"]
+              return dict(races=len(r),hits=sum(x["hit"] for x in r),hit_rate=100*sum(x["hit"] for x in r)/len(r),mean_count=statistics.mean(x["k"] for x in r),stake=st,payout=pay,profit=net,roi=100*(pay/st+.05),profit_without_largest=net-max(x["payout"] for x in r),profit_without_best_day=net-max(0,max(day.values())))
+          by=collections.defaultdict(list)
+          for x in rr:by[x["k"]].append(x)
+          print("ALL",json.dumps(metrics(rr)))
+          for k,r in sorted(by.items()):print("COUNT",k,json.dumps(metrics(r)))
+          # Descriptive groups only, not thresholds for purchase.
+          for a,b in [(2,4),(5,7),(8,10),(11,15),(16,23)]:
+              r=[x for x in rr if a<=x["k"]<=b]
+              if r:print("GROUP",a,b,json.dumps(metrics(r)))
+          k=sorted(x["k"] for x in rr)[int(.75*len(rr))]
+          for name,r in [("upper_quartile_including_ties",[x for x in rr if x["k"]>=k]),("rest",[x for x in rr if x["k"]<k])]:
+              print("QUARTILE",k,name,json.dumps(metrics(r)))
+          for x in sorted(rr,key=lambda x:x["payout"],reverse=True)[:5]:
+              print("TOP_PAYOUT",json.dumps({k:x[k] for k in ["rid","date","k","stake","payout","profit"]}))
+          print("AUDIT_COMPLETE")
+          PY
