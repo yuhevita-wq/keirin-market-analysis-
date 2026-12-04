@@ -1,0 +1,154 @@
+name: Finals V12 missing history learning and repair
+on:
+  push:
+    branches:
+      - research/finals-missing-history-v12
+    paths:
+      - 'research/finals_missing_v12/**'
+      - '.github/workflows/finals-missing-v12.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+env:
+  OMP_NUM_THREADS: '2'
+  OPENBLAS_NUM_THREADS: '2'
+  MKL_NUM_THREADS: '2'
+  PYTHONUNBUFFERED: '1'
+jobs:
+  repair_history:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            research/finals_only_20261203
+            research/finals_points_20261204
+            research/finals_relationship_v5
+            research/finals_joint_v6
+            research/finals_relevant_v9
+            research/finals_selection_v10
+            research/finals_allocation_v11
+            research/finals_missing_v12
+          fetch-depth: 1
+          lfs: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install numpy==1.26.4 scipy==1.13.1 scikit-learn==1.5.2 joblib==1.4.2
+      - run: python -m py_compile research/finals_missing_v12/train.py
+      - run: python -u research/finals_missing_v12/train.py --self-test
+      - uses: actions/download-artifact@v4
+        with:
+          name: finals-pair-history-sqlite
+          path: pair_history
+          github-token: ${{ github.token }}
+          run-id: 47226118015
+      - run: python -u research/finals_missing_v12/train.py --repair-db
+      - uses: actions/upload-artifact@v4
+        with:
+          name: finals-v12-repaired-history
+          path: missing_output/history/
+          if-no-files-found: error
+  learn:
+    runs-on: ubuntu-latest
+    timeout-minutes: 210
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        mode: [no_expected, partial, no_pairs]
+        bet: [2shatan, 3rentan]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            research/finals_only_20261203
+            research/finals_points_20261204
+            research/finals_relationship_v5
+            research/finals_joint_v6
+            research/finals_relevant_v9
+            research/finals_selection_v10
+            research/finals_allocation_v11
+            research/finals_missing_v12
+          fetch-depth: 1
+          lfs: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install numpy==1.26.4 scipy==1.13.1 scikit-learn==1.5.2 joblib==1.4.2
+      - run: python -m py_compile research/finals_missing_v12/train.py
+      - run: python -u research/finals_missing_v12/train.py --self-test
+      - uses: actions/download-artifact@v4
+        with:
+          name: finals-pair-history-sqlite
+          path: pair_history
+          github-token: ${{ github.token }}
+          run-id: 47226118015
+      - uses: actions/download-artifact@v4
+        with:
+          name: relationship-prepared
+          path: relationship_prepared
+          github-token: ${{ github.token }}
+          run-id: 47229293094
+      - uses: actions/download-artifact@v4
+        with:
+          name: relationship-role-conditional
+          path: v5_validation
+          github-token: ${{ github.token }}
+          run-id: 47229293094
+      - uses: actions/download-artifact@v4
+        with:
+          name: finals-v5-relationship-report
+          path: v5_final
+          github-token: ${{ github.token }}
+          run-id: 47229293094
+      - uses: actions/download-artifact@v4
+        with:
+          name: selection-${{ matrix.bet }}
+          path: v10
+          github-token: ${{ github.token }}
+          run-id: 47273319937
+      - run: python -u research/finals_missing_v12/train.py --mode ${{ matrix.mode }} --bet ${{ matrix.bet }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: missing-${{ matrix.mode }}-${{ matrix.bet }}
+          path: missing_output/
+          if-no-files-found: warn
+  combine:
+    needs: [learn, repair_history]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            research/finals_only_20261203
+            research/finals_points_20261204
+            research/finals_relationship_v5
+            research/finals_joint_v6
+            research/finals_relevant_v9
+            research/finals_selection_v10
+            research/finals_allocation_v11
+            research/finals_missing_v12
+          fetch-depth: 1
+          lfs: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install numpy==1.26.4 scipy==1.13.1 scikit-learn==1.5.2 joblib==1.4.2
+      - run: python -m py_compile research/finals_missing_v12/train.py
+      - run: python -u research/finals_missing_v12/train.py --self-test
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: missing-*
+          path: all_missing
+          merge-multiple: false
+      - run: python -u research/finals_missing_v12/train.py --combine
+      - uses: actions/upload-artifact@v4
+        with:
+          name: finals-v12-missing-summary
+          path: missing_output/summary.json
+          if-no-files-found: error
