@@ -1,0 +1,57 @@
+name: Shizuoka 9R frozen V14 V15 experiment
+on:
+  push:
+    branches: [research/finals-live-shizuoka-20261204]
+    paths:
+      - 'research/finals_live_test/**'
+      - '.github/workflows/finals-live-shizuoka.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+env:
+  OMP_NUM_THREADS: '2'
+  OPENBLAS_NUM_THREADS: '2'
+  MKL_NUM_THREADS: '2'
+  PYTHONUNBUFFERED: '1'
+jobs:
+  predict:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            research/finals_strength_v14
+            research/finals_set_selection_v15
+            research/finals_live_test
+          fetch-depth: 1
+          lfs: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install numpy==1.26.4 scipy==1.13.1 scikit-learn==1.5.2 joblib==1.4.2
+      - uses: actions/download-artifact@v4
+        with:
+          name: strength-entry_line
+          path: strength
+          github-token: ${{ github.token }}
+          run-id: 47302692919
+      - uses: actions/download-artifact@v4
+        with:
+          name: set-entry_line-2shatan
+          path: selection/2shatan
+          github-token: ${{ github.token }}
+          run-id: 47309358955
+      - uses: actions/download-artifact@v4
+        with:
+          name: set-entry_line-3rentan
+          path: selection/3rentan
+          github-token: ${{ github.token }}
+          run-id: 47309358955
+      - run: python -u research/finals_live_test/shizuoka.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: shizuoka-9r-v14-v15-prediction
+          path: live_output/
+          if-no-files-found: error
