@@ -23,6 +23,8 @@ PROFILES=[f"core{c}-add{a}" for c in (.25,.4,.55,.7,.85) for a in (.25,.5,.75,.9
 FOLD_NAMES=("validation1","validation2","holdout")
 FOLD_DIRS=("val1","val2","candidate_pools")
 COUNTS=(2,3,4,5,6,7,8,9,10,12,15,18,20)
+ADAPTIVE=("ev0.75","ev1.0","ev1.25","ev1.5")
+POLICY_COUNTS=COUNTS+ADAPTIVE
 SEED=1210
 # No count or ROI target chosen from the holdout.
 def dump(p,x):j.write(p,x)
@@ -109,7 +111,16 @@ def fit(rows):
   "payout_training_quantiles":list(map(float,np.quantile(gross,[0,.5,.9,.95,.99,1]))),
   "probability_models":list(prob),"payout_models":list(payout),"seconds":time.monotonic()-start}
  print("FIT",rows[0]["bet"],info,flush=True)
- return {"prob":prob,"payout":payout,"max_gross":float(np.max(gross))},info
+ # Direct expected payout estimator trained on both hits and misses.
+ direct={}
+ for cap in (.95,.99):
+  target=np.minimum(pay,np.quantile(gross,cap))
+  m=HistGradientBoostingRegressor(loss="poisson",max_iter=160,max_leaf_nodes=15,min_samples_leaf=100,
+    learning_rate=.04,l2_regularization=20,early_stopping=False,max_bins=64,random_state=SEED)
+  m.fit(X,target,sample_weight=w);direct[f"direct{cap}"]=m
+ info["direct_expected_value_models"]=list(direct)
+ print("DIRECT VALUE FIT",rows[0]["bet"],list(direct),flush=True)
+ return {"prob":prob,"payout":payout,"direct":direct,"max_gross":float(np.max(gross))},info
 def predictions(rows,model):
  for r in rows:
   X=np.where(np.isfinite(r["F"]),r["F"],np.nan);b=r["bet"];mult=3 if b=="wide" else 1
@@ -128,6 +139,9 @@ def predictions(rows,model):
   # Ex-ante gross return per 100 yen: p(hit ticket)*conditional payout.
   # A model estimate, NOT a market odds quote.
   r["values"]={(pn,gn):p*g for pn,p in r["prob"].items() for gn,g in r["payout_est"].items()}
+  for name,m in model["direct"].items():
+   ev=np.clip(m.predict(X),0,model["max_gross"]*1.5)
+   for pn in r["prob"]:r["values"][pn,name]=ev
   assert all(np.isfinite(x).all() for x in r["values"].values())
 def cover(r,ids):
  if not len(ids):return 0.
@@ -138,12 +152,16 @@ def sequence(r,pool,pn,gn,mode):
  if mode=="value":return pool[rank(val[pool])]
  if mode=="balanced":return pool[rank((p[pool]/max(p[pool].max(),1e-12))*.5+(val[pool]/max(val[pool].max(),1e-12))*.5)]
  if mode=="joint":
+  if r["bet"]!="wide":
+   # Exclusive podium/ticket events: no overlap, so the mixed marginal
+   # objective is exactly sortable. Avoid quadratic loops on large pools.
+   return pool[rank(.5*val[pool]/max(val[pool].max(),1e-12)+.5*r["p5"][pool]/max(p[pool].max(),1e-12))]
   # A mixed objective uses marginal expected payout and uncovered event
   # probability. No arbitrary forced line diversity. Wide overlaps handled
   # exactly under the original joint distribution.
   left=np.ones(len(r["q"]),bool);rest=pool.copy();out=[]
   vmax=max(val[pool].max(),1e-12);pmax=max(p[pool].max(),1e-12)
-  while len(rest):
+  while len(rest) and len(out)<max(COUNTS):
    gain=r["inc"][rest][:,left]@r["q"][left]
    s=.5*val[rest]/vmax+.5*gain/pmax
    i=int(np.argmax(s));t=int(rest[i]);out.append(t);left &= ~r["inc"][t];rest=np.delete(rest,i)
@@ -161,7 +179,7 @@ def metric(rows,boot=False):
   "mean_count":sum(r["k"] for r in rows)/n,"stake":stake,"payout":pay,"profit":net,"profit_per_race":net/n,
   "roi_with_points":100*(1+net/stake),"expected_profit":sum(r["expected_profit"] for r in rows),
   "mean_predicted_coverage":sum(r["coverage"] for r in rows)/n,
-  "profit_without_largest_payout":net-max(r["payout"] for r in rows)}
+  "profit_without_largest_payout":net-max(r["payout"] for r in rows),"point_distribution":dict(Counter(r["k"] for r in rows))}
  if boot:
   days=defaultdict(lambda:[0.,0.])
   for r in rows:days[r["date"]][0]+=r["profit"];days[r["date"]][1]+=r["stake"]
@@ -177,7 +195,7 @@ def matched(rows,base):
 # of ranking. No learned parameters selected on test.
 def specs():
  for p in ("v9","log0.03_blend","log0.15_blend","tree_blend"):
-  for g in ("ridge10.0","ridge50.0","poisson0.95","poisson0.99","poisson1.0","gamma","ensemble"):
+  for g in ("ridge10.0","ridge50.0","poisson0.95","poisson0.99","poisson1.0","gamma","ensemble","direct0.95","direct0.99"):
    for m in ("value","balanced","joint"):yield (p,g,m)
  yield ("v9","ensemble","prob")
  yield ("v5","ensemble","prob")
@@ -192,6 +210,15 @@ def curves(rows,profile,rspec):
   for k in COUNTS:
    n=min(k,len(s));out[k].append(rows_for(r,s[:n],pn,gn));bases[k].append(rows_for(r,base[:n],"v9","ensemble"))
  return out,bases
+def count_for(r,s,pn,gn,k):
+ if isinstance(k,int):return min(k,len(s))
+ # Choose per-race size by learned expected net value, not realized payout.
+ # Search all sizes 2..min(20,pool size); haircut/sensitivity grid only.
+ # No zero or one-ticket option. Report every adaptive regime separately.
+ cost=1-(0 if r["bet"]=="wide" else .05)
+ haircut=float(k[2:]);n=min(max(COUNTS),len(s))
+ pred=np.cumsum(r["values"][pn,gn][s[:n]])*haircut-cost*np.arange(1,n+1)
+ return int(np.argmax(pred[1:])+2)
 def screen(rows):
  # Efficient policy screen: use array sums, avoid storing millions of ticket
  # records. Every policy runs on every race with >=2 distinct candidates.
@@ -200,14 +227,14 @@ def screen(rows):
  for profile in PROFILES:
   if min(len(r["pools"][profile]) for r in rows)<2:continue
   for sp in specs():
-   pn,gn,mode=sp;nn=np.zeros((len(rows),len(COUNTS)));hit=nn.copy();profit=nn.copy();basepay=nn.copy();basehit=nn.copy()
+   pn,gn,mode=sp;nn=np.zeros((len(rows),len(POLICY_COUNTS)));hit=nn.copy();profit=nn.copy();basepay=nn.copy();basehit=nn.copy()
    for i,r in enumerate(rows):
     pool=r["pools"][profile];s=sequence(r,pool,pn,gn,mode);bl=pool[rank(r["q9"][pool])]
-    nn[i]=np.minimum(COUNTS,len(s));ix=nn[i].astype(int)-1
+    nn[i]=[count_for(r,s,pn,gn,k) for k in POLICY_COUNTS];ix=nn[i].astype(int)-1
     hit[i]=np.maximum.accumulate(r["y"][s])[ix];basehit[i]=np.maximum.accumulate(r["y"][bl])[ix]
     profit[i]=np.cumsum(r["pay"][s])[ix]-100*nn[i]*(1-rebate)
     basepay[i]=np.cumsum(r["pay"][bl])[ix]-100*nn[i]*(1-rebate)
-   for z,k in enumerate(COUNTS):
+   for z,k in enumerate(POLICY_COUNTS):
     stake=100*nn[:,z].sum();net=profit[:,z].sum();bp=basepay[:,z].sum()
     result.append({"profile":profile,"spec":list(sp),"k":k,
      "profit":float(net),"profit_per_race":float(net/len(rows)),"roi":float(100*(1+net/stake)),
@@ -229,7 +256,7 @@ def freeze(s1,s2):
  # Same-count research winners (not purchase recommendations). Preserve
  # diagnostics even if none is profitable; don't hide poor outcomes.
  per_count={}
- for k in COUNTS:
+ for k in POLICY_COUNTS:
   rr=[r for r in allr if r["fold1"]["k"]==k]
   if not rr:continue
   per_count[str(k)]=max(rr,key=lambda r:(worst(r,"matched_profit_delta"),worst(r,"hit_rate"),*key(r)))
@@ -242,7 +269,7 @@ def assess(rows,record):
  if record is None:return None,None
  profile,sp,k=record["policy"];pn,gn,mode=sp;out=[];base=[]
  for r in rows:
-  pool=r["pools"][profile];s=sequence(r,pool,pn,gn,mode);n=min(k,len(s))
+  pool=r["pools"][profile];s=sequence(r,pool,pn,gn,mode);n=count_for(r,s,pn,gn,k)
   assert n>=2
   ids=s[:n];assert set(ids)<=set(pool)
   out.append(rows_for(r,ids,pn,gn));base.append(rows_for(r,pool[rank(r["q9"][pool])][:n],"v9","ensemble"))
@@ -264,7 +291,7 @@ def study(b):
  result={"bet":b,"manifest":manifest,"fits":[i0,i1,i2],"frozen":frozen,"holdout_selected":selected,"holdout_highest_hit":high,"holdout_count_diagnostics":diagnostics,
   "limits":["Historical holdout reused; V9 configuration selected using the same earlier folds, not fully nested.",
    "No pre-race market odds: conditional payout estimates learned from historical winning payouts. Not live market expected value.",
-   "No one-point or skipped-race policy. Count caps and pool profiles are explicit research choices, not final settings.",
+   "No one-point or skipped-race policy. Count caps and pool profiles are explicit research choices, not final settings. Adaptive sizes use predicted profit and are matched to same per-race size baselines.",
    "No claim of profitable strategy if none is profitable in both development periods. Diagnostic least-loss results are not recommendations.",
    "All five bet types studied separately; no simultaneous portfolio recommendation."]}
  dump(folder/"report.json",result);joblib.dump({"model":model2,"frozen":frozen},folder/"models.joblib",compress=3)
@@ -287,6 +314,8 @@ def selftest():
  def q(k,p):return {"profile":"x","spec":["v9","ensemble","prob"],"k":k,"profit":p,"profit_per_race":p,"roi":100+p,"hit_rate":.5,"matched_profit_delta":p}
  a,_=freeze([q(2,-1),q(3,5)],[q(2,-1),q(3,6)]);assert a["selected"]["policy"][2]==3
  a,_=freeze([q(2,-1)],[q(2,-2)]);assert a["selected"] is None
+ r={"bet":"wide","values":{("v9","ensemble"):np.array([2.,2.,1.5,.1])}}
+ assert count_for(r,np.arange(4),"v9","ensemble","ev1.0")==3
  print("V10 SELFTEST PASSED",flush=True)
 if __name__=="__main__":
  p=argparse.ArgumentParser();p.add_argument("--bet",choices=BETS);p.add_argument("--combine",action="store_true");p.add_argument("--self-test",action="store_true");a=p.parse_args()
