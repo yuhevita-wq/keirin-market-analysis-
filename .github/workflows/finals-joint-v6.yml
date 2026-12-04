@@ -1,10 +1,8 @@
-name: Finals V6 joint combination and count research
+name: Finals V6 net profit and hit rate research
 on:
   push:
-    branches: [research/finals-joint-points-v6]
-    paths:
-      - 'research/finals_joint_v6/**'
-      - '.github/workflows/finals-joint-v6.yml'
+    branches:
+      - research/finals-joint-points-v6
   workflow_dispatch:
 permissions:
   contents: read
@@ -17,7 +15,7 @@ env:
 jobs:
   learn:
     runs-on: ubuntu-latest
-    timeout-minutes: 55
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       max-parallel: 3
@@ -38,6 +36,7 @@ jobs:
           python-version: '3.11'
       - run: pip install numpy==1.26.4 scipy==1.13.1 scikit-learn==1.5.2 joblib==1.4.2
       - run: python -m py_compile research/finals_joint_v6/train.py
+      - run: python -u research/finals_joint_v6/train.py --self-test
       - uses: actions/download-artifact@v4
         with:
           name: relationship-prepared
