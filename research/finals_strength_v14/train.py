@@ -99,6 +99,9 @@ def make_input(r,mode,history_blocks=None,history_combos=None):
   with warnings.catch_warnings():
    warnings.simplefilter("ignore",RuntimeWarning)
    rawlookup={k:np.nanmean(Z[ix],axis=0) for k,ix in rawlookup.items()}
+ # Cache relative field and pair features, without changing model inputs.
+ relations={(c,u):relation(c,u) for c,u in itertools.permutations(cars,2)}
+ rest_cache={}
  groups=[]
  for stage in range(3):
   gg={}
@@ -108,10 +111,11 @@ def make_input(r,mode,history_blocks=None,history_combos=None):
    for c in rem:
     # Evaluate every remaining rider, conditioned only on hypothetical
     # earlier finishers. Include remaining-field context after removal.
-    rest=[raw[pos[u]] for u in rem if u!=c]
-    x=np.r_[ctx,rider[c],agg(rest,d)]
-    for u in prefix:x=np.r_[x,rider[u],relation(c,u)]
-    if len(prefix)==2:x=np.r_[x,relation(prefix[0],prefix[1])]
+    rest_key=tuple(u for u in rem if u!=c)
+    if rest_key not in rest_cache:rest_cache[rest_key]=agg([raw[pos[u]] for u in rest_key],d)
+    x=np.r_[ctx,rider[c],rest_cache[rest_key]]
+    for u in prefix:x=np.r_[x,rider[u],relations[c,u]]
+    if len(prefix)==2:x=np.r_[x,relations[prefix[0],prefix[1]]]
     if mode=="raw_pair":x=np.r_[x,rawlookup[prefix+(c,)]]
     X.append(x)
    gg[prefix]=(tuple(rem),clean(X))
@@ -162,11 +166,13 @@ def logits(model,X):
  return model[1].decision_function(X)
 def soft(z,t):
  z=np.asarray(z,float)/t;return np.exp(z-logsumexp(z))
-def conditional_nll(rows,stage,model,temp):
- vals=[]
- for r in rows:
-  lab=r["label"];cs,x=r["groups"][stage][lab[:stage]];p=soft(logits(model,x),temp);vals.append(-math.log(max(p[cs.index(lab[stage])],1e-15)))
- return float(np.mean(vals))
+def conditional_nll_grid(rows,stage,model):
+ X,y,lens=training(rows,stage);z=logits(model,X).astype(float);starts=np.r_[0,np.cumsum(lens)[:-1]]
+ result={}
+ for temp in TEMPS:
+  raw=z/temp;mx=np.maximum.reduceat(raw,starts);den=np.add.reduceat(np.exp(raw-np.repeat(mx,lens)),starts)
+  result[temp]=float(np.mean(mx+np.log(den)-raw[y>0]))
+ return result
 def predict(r,models,temps):
  # Model evaluation batched over hypothetical prefixes. Every legal
  # candidate generated exactly once. No label or price access here.
@@ -217,9 +223,9 @@ def study(mode):
   for kind in CONFIGS:
    m0,i0=fit(f0,stage,kind);m1,i1=fit(f0+f1,stage,kind)
    foldmodels[0][kind]=m0;foldmodels[1][kind]=m1
+   a=conditional_nll_grid(f1,stage,m0);b=conditional_nll_grid(f2,stage,m1)
    for temp in TEMPS:
-    a=conditional_nll(f1,stage,m0,temp);b=conditional_nll(f2,stage,m1,temp)
-    grid.append({"kind":kind,"temperature":temp,"val1":a,"val2":b})
+    grid.append({"kind":kind,"temperature":temp,"val1":a[temp],"val2":b[temp]})
    infos.extend([i0,i1])
   # Learned model family and calibration chosen solely on two development
   # folds. Not a fixed quality threshold or a prior model comparison.
