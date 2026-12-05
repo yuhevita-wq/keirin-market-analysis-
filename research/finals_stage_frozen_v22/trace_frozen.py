@@ -3,20 +3,25 @@ from collections import Counter
 from hashlib import sha256
 import importlib.util
 import json
+import sys
 from pathlib import Path
 
 import joblib
 import numpy as np
 
-from train import (dump, make_features, mapped_baseline,
-                   metrics, outcome, OUT, paired, rank, realized_path, selection, target)
+ROOT = Path(__file__).resolve().parents[1]
 
 
-def load_module(path):
-    spec = importlib.util.spec_from_file_location("pruning_v20", path)
+def load_module(path, name):
+    spec = importlib.util.spec_from_file_location(name, path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+sys.modules["stage_training"] = load_module(ROOT / "finals_stage_v22/train.py", "stage_training")
+from stage_training import (dump, make_features, mapped_baseline, metrics, outcome,
+                            OUT, paired, rank, realized_path, selection, target)
 
 
 def miss_gate(factor, direct, hit):
@@ -48,8 +53,7 @@ def frozen_scores(v20, row, model, version):
 
 def audit():
     OUT.mkdir(exist_ok=True)
-    root = Path(__file__).resolve().parents[1]
-    v20 = load_module(root / "finals_pruning_v20/train.py")
+    v20 = load_module(ROOT / "finals_pruning_v20/train.py", "pruning_v20")
     paths = {"v18_196": Path("v18/model.joblib"), "v20": Path("v21/composition_model.joblib")}
     hashes = {k: sha256(v.read_bytes()).hexdigest() for k, v in paths.items()}
     assert hashes["v18_196"] == "739cbfe3a005445bf85646d23411236a77e92804111e2e355a98afa8ffb956f5"
