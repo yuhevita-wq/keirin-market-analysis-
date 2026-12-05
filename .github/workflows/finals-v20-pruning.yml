@@ -1,0 +1,179 @@
+name: Finals V20 incremental pruning
+on:
+  push:
+    branches: [research/finals-v20-pruning]
+    paths:
+      - 'research/finals_pruning_v20/**'
+      - '.github/workflows/finals-v20-pruning.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+env:
+  OMP_NUM_THREADS: '2'
+  OPENBLAS_NUM_THREADS: '2'
+  MKL_NUM_THREADS: '2'
+  PYTHONUNBUFFERED: '1'
+jobs:
+  subsets:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            research/finals_only_20261203
+            research/finals_points_20261204
+            research/finals_relationship_v5
+            research/finals_joint_v6
+            research/finals_selection_v10
+            research/finals_allocation_v11
+            research/finals_marginal_v17
+            research/finals_calibration_v18
+            research/finals_ablation_v19
+            research/finals_pruning_v20
+          fetch-depth: 1
+          lfs: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install numpy==1.26.4 scipy==1.13.1 scikit-learn==1.5.2 joblib==1.4.2
+      - run: python -m py_compile research/finals_pruning_v20/train.py
+      - run: python -u research/finals_pruning_v20/train.py --self-test
+      - uses: actions/download-artifact@v4
+        with:
+          name: v19-prepared
+          path: ablation_prepared
+          github-token: ${{ github.token }}
+          run-id: 47382652119
+      - uses: actions/download-artifact@v4
+        with:
+          name: finals-v18-calibration-3rentan
+          path: v18
+          github-token: ${{ github.token }}
+          run-id: 47355030482
+      - run: python -u research/finals_pruning_v20/train.py --subset
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v20-subsets
+          path: pruning_output/
+          if-no-files-found: error
+  base:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            research/finals_only_20261203
+            research/finals_points_20261204
+            research/finals_relationship_v5
+            research/finals_joint_v6
+            research/finals_selection_v10
+            research/finals_allocation_v11
+            research/finals_marginal_v17
+            research/finals_calibration_v18
+            research/finals_ablation_v19
+            research/finals_pruning_v20
+          fetch-depth: 1
+          lfs: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install numpy==1.26.4 scipy==1.13.1 scikit-learn==1.5.2 joblib==1.4.2
+      - uses: actions/download-artifact@v4
+        with:
+          name: v19-prepared
+          path: ablation_prepared
+          github-token: ${{ github.token }}
+          run-id: 47382652119
+      - uses: actions/download-artifact@v4
+        with:
+          name: finals-v18-calibration-3rentan
+          path: v18
+          github-token: ${{ github.token }}
+          run-id: 47355030482
+      - run: python -u research/finals_pruning_v20/train.py --base
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v20-base
+          path: pruning_output/
+          if-no-files-found: error
+  refit:
+    needs: base
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [v17_disagreement_rank, v17_position_groups, v17_pair_line_groups, v17_probability_forecasts, v17_payout_forecasts, v17_direct_forecasts, v18_forecast_summary, v18_head_context, v18_ordered_pair_context, v18_reverse_pair_context, v18_line_context]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            research/finals_only_20261203
+            research/finals_points_20261204
+            research/finals_relationship_v5
+            research/finals_joint_v6
+            research/finals_selection_v10
+            research/finals_allocation_v11
+            research/finals_marginal_v17
+            research/finals_calibration_v18
+            research/finals_ablation_v19
+            research/finals_pruning_v20
+          fetch-depth: 1
+          lfs: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install numpy==1.26.4 scipy==1.13.1 scikit-learn==1.5.2 joblib==1.4.2
+      - uses: actions/download-artifact@v4
+        with:
+          name: v19-prepared
+          path: ablation_prepared
+          github-token: ${{ github.token }}
+          run-id: 47382652119
+      - uses: actions/download-artifact@v4
+        with:
+          name: v20-base
+          path: v20_base
+      - run: python -u research/finals_pruning_v20/train.py --refit ${{ matrix.group }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v20-refit-${{ matrix.group }}
+          path: pruning_output/
+          if-no-files-found: error
+  combine:
+    needs: [subsets, refit]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            research/finals_only_20261203
+            research/finals_points_20261204
+            research/finals_relationship_v5
+            research/finals_joint_v6
+            research/finals_selection_v10
+            research/finals_allocation_v11
+            research/finals_marginal_v17
+            research/finals_calibration_v18
+            research/finals_ablation_v19
+            research/finals_pruning_v20
+          fetch-depth: 1
+          lfs: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install numpy==1.26.4 scipy==1.13.1 scikit-learn==1.5.2 joblib==1.4.2
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: v20-*
+          path: all_v20
+      - run: python -u research/finals_pruning_v20/train.py --combine
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v20-summary
+          path: pruning_output/summary.json
+          if-no-files-found: error
