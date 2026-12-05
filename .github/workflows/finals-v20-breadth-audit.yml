@@ -1,0 +1,43 @@
+name: V20 exact breadth and outlier audit
+on:
+  push:
+    branches: [research/finals-v20-work-handoff]
+    paths: ['.github/workflows/finals-v20-breadth-audit.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: v20-refit-v18_head_context
+          path: v20
+          github-token: ${{ github.token }}
+          run-id: 47460378442
+      - uses: actions/download-artifact@v4
+        with:
+          name: finals-v20-work-parity
+          path: parity
+          github-token: ${{ github.token }}
+          run-id: 47464806452
+      - run: |
+          python - <<'PY'
+          import json,collections
+          from pathlib import Path
+          r=json.loads(Path("v20/refit_v18_head_context_rows.json").read_text())
+          p=json.loads(Path("parity/rows.json").read_text())
+          assert len(r)==len(p)==324
+          assert all(x["rid"]==y["rid"] and x["tickets"]==y["tickets"] for x,y in zip(r,p))
+          def summarize(rr):
+              s=sum(x["stake"] for x in rr);pay=sum(x["payout"] for x in rr)
+              return dict(races=len(rr),hits=sum(x["hit"] for x in rr),stake=s,payout=pay,profit=pay-.95*s,roi=100*(pay/s+.05))
+          print("BREADTH",json.dumps(dict(min=min(x["k"] for x in r),max=max(x["k"] for x in r),counts=sorted(collections.Counter(x["k"] for x in r).items()))))
+          for a,b in [(2,4),(5,7),(8,10),(11,15),(16,20),(21,25),(26,999)]:
+              rr=[x for x in r if a<=x["k"]<=b]
+              if rr:print("BAND",a,b,json.dumps(summarize(rr)))
+          for x in sorted(r,key=lambda x:-x["k"])[:12]:
+              print("OUTLIER",json.dumps({k:x[k] for k in ("rid","date","group","k","hit","payout","profit","tickets")}))
+          PY
