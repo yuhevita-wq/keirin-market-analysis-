@@ -1,0 +1,61 @@
+name: Finals V22 exact V18 and V20 stage attribution
+on:
+  push:
+    branches: [research/finals-stage-attribution-v22]
+    paths:
+      - 'research/finals_stage_frozen_v22/trace_frozen.py'
+      - '.github/workflows/finals-stage-v22-exact.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+env:
+  OMP_NUM_THREADS: '2'
+  OPENBLAS_NUM_THREADS: '2'
+  MKL_NUM_THREADS: '2'
+  PYTHONUNBUFFERED: '1'
+jobs:
+  exact-frozen-trace:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: 'research/finals*/'
+          sparse-checkout-cone-mode: false
+          fetch-depth: 1
+          lfs: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install numpy==1.26.4 scipy==1.13.1 scikit-learn==1.5.2 joblib==1.4.2
+      - uses: actions/download-artifact@v4
+        with:
+          name: v19-prepared
+          path: ablation_prepared
+          github-token: ${{ github.token }}
+          run-id: 47382652119
+      - uses: actions/download-artifact@v4
+        with:
+          name: finals-v18-calibration-3rentan
+          path: v18
+          github-token: ${{ github.token }}
+          run-id: 47355030482
+      - uses: actions/download-artifact@v4
+        with:
+          name: v20-refit-v18_head_context
+          path: v20
+          github-token: ${{ github.token }}
+          run-id: 47460378442
+      - uses: actions/download-artifact@v4
+        with:
+          name: finals-v21-allocation
+          path: v21
+          github-token: ${{ github.token }}
+          run-id: 47463412470
+      - run: PYTHONPATH=research/finals_stage_v22 python -u research/finals_stage_frozen_v22/trace_frozen.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: finals-v22-frozen-trace
+          path: stage_output/frozen_exact_*.json
+          if-no-files-found: error
