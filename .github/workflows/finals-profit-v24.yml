@@ -1,0 +1,122 @@
+name: Finals V24 realized profit learning
+on:
+  push:
+    branches: [research/finals-profit-learning-v24]
+    paths:
+      - 'research/finals_profit_v24/**'
+      - '.github/workflows/finals-profit-v24.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+env:
+  OMP_NUM_THREADS: '2'
+  OPENBLAS_NUM_THREADS: '2'
+  MKL_NUM_THREADS: '2'
+  PYTHONUNBUFFERED: '1'
+jobs:
+  learn:
+    strategy:
+      fail-fast: false
+      matrix:
+        block: [raw, upstream, derived, all]
+        family: [poisson, tweedie, square]
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: research/finals_profit_v24
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install numpy==1.26.4 scipy==1.13.1 scikit-learn==1.5.2 joblib==1.4.2 xgboost==2.1.4
+      - run: python research/finals_profit_v24/train.py --self-test
+      - uses: actions/download-artifact@v4
+        with:
+          name: v19-prepared
+          path: ablation_prepared
+          github-token: ${{ github.token }}
+          run-id: 47382652119
+      - run: python -u research/finals_profit_v24/train.py --block ${{ matrix.block }} --family ${{ matrix.family }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: profit-${{ matrix.block }}-${{ matrix.family }}
+          path: profit_output/
+          if-no-files-found: error
+  reference:
+    strategy:
+      fail-fast: false
+      matrix:
+        window: [1, 2, 3]
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: 'research/finals*/'
+          sparse-checkout-cone-mode: false
+          fetch-depth: 1
+          lfs: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install numpy==1.26.4 scipy==1.13.1 scikit-learn==1.5.2 joblib==1.4.2 xgboost==2.1.4
+      - uses: actions/download-artifact@v4
+        with:
+          name: v19-prepared
+          path: ablation_prepared
+          github-token: ${{ github.token }}
+          run-id: 47382652119
+      - run: python -u research/finals_profit_v24/train.py --reference ${{ matrix.window }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: profit-reference-${{ matrix.window }}
+          path: profit_output/
+          if-no-files-found: error
+  final:
+    needs: [learn, reference]
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: research/finals_profit_v24
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install numpy==1.26.4 scipy==1.13.1 scikit-learn==1.5.2 joblib==1.4.2 xgboost==2.1.4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: profit-*
+          path: all_profit
+      - uses: actions/download-artifact@v4
+        with:
+          name: v19-prepared
+          path: ablation_prepared
+          github-token: ${{ github.token }}
+          run-id: 47382652119
+      - uses: actions/download-artifact@v4
+        with:
+          name: finals-v22-frozen-trace
+          path: frozen_exact
+          github-token: ${{ github.token }}
+          run-id: 47472862039
+      - uses: actions/download-artifact@v4
+        with:
+          name: finals-v18-calibration-3rentan
+          path: v18
+          github-token: ${{ github.token }}
+          run-id: 47355030482
+      - uses: actions/download-artifact@v4
+        with:
+          name: v20-refit-v18_head_context
+          path: v20
+          github-token: ${{ github.token }}
+          run-id: 47460378442
+      - run: python -u research/finals_profit_v24/train.py --final
+      - uses: actions/upload-artifact@v4
+        with:
+          name: finals-v24-profit-report
+          path: profit_output/
+          if-no-files-found: error
