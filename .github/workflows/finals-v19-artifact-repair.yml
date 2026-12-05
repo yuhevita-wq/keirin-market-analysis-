@@ -1,0 +1,57 @@
+name: V19 repair component artifact and combine
+on:
+  push:
+    branches: [research/finals-v19-ablation]
+    paths: ['.github/workflows/finals-v19-artifact-repair.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+env:
+  OMP_NUM_THREADS: '2'
+  OPENBLAS_NUM_THREADS: '2'
+  MKL_NUM_THREADS: '2'
+  PYTHONUNBUFFERED: '1'
+jobs:
+  repair:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install numpy==1.26.4 scipy==1.13.1 scikit-learn==1.5.2 joblib==1.4.2
+      - uses: actions/download-artifact@v4
+        with:
+          name: v19-prepared
+          path: ablation_prepared
+          github-token: ${{ github.token }}
+          run-id: 47382652119
+      - uses: actions/download-artifact@v4
+        with:
+          name: finals-v18-calibration-3rentan
+          path: v18
+          github-token: ${{ github.token }}
+          run-id: 47355030482
+      - run: python -u research/finals_ablation_v19/audit.py --audit components
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v19-audit-components
+          path: ablation_output/
+          if-no-files-found: error
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: v19-audit-*
+          path: all_ablation
+          github-token: ${{ github.token }}
+          run-id: 47382652119
+      - run: |
+          mkdir -p all_ablation/repaired-components
+          cp ablation_output/components.json all_ablation/repaired-components/
+          python -u research/finals_ablation_v19/audit.py --combine
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v19-ablation-summary
+          path: ablation_output/summary.json
+          if-no-files-found: error
