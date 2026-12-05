@@ -1,0 +1,66 @@
+name: Learn recurring finals finish errors
+on:
+  push:
+    branches: [research/finals-stage-attribution-v22]
+    paths:
+      - 'research/finals_error_learning_v22/**'
+      - '.github/workflows/finals-error-learning-v22.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+env:
+  OMP_NUM_THREADS: '2'
+  OPENBLAS_NUM_THREADS: '2'
+  MKL_NUM_THREADS: '2'
+  PYTHONUNBUFFERED: '1'
+jobs:
+  learn-errors:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            research/finals_only_20261203
+            research/finals_points_20261204
+            research/finals_relationship_v5
+            research/finals_joint_v6
+            research/finals_error_learning_v22
+          fetch-depth: 1
+          lfs: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install numpy==1.26.4 scipy==1.13.1 scikit-learn==1.5.2 joblib==1.4.2
+      - run: python research/finals_error_learning_v22/diagnose.py --self-test
+      - uses: actions/download-artifact@v4
+        with:
+          name: relationship-prepared
+          path: relationship_prepared
+          github-token: ${{ github.token }}
+          run-id: 47229293094
+      - uses: actions/download-artifact@v4
+        with:
+          name: relationship-role-conditional
+          path: v5_validation
+          github-token: ${{ github.token }}
+          run-id: 47229293094
+      - uses: actions/download-artifact@v4
+        with:
+          name: finals-v5-relationship-report
+          path: v5_final
+          github-token: ${{ github.token }}
+          run-id: 47229293094
+      - uses: actions/download-artifact@v4
+        with:
+          name: finals-v22-frozen-trace
+          path: frozen_exact
+          github-token: ${{ github.token }}
+          run-id: 47472862039
+      - run: python -u research/finals_error_learning_v22/diagnose.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: finals-v22-error-learning
+          path: error_learning_output/
+          if-no-files-found: error
