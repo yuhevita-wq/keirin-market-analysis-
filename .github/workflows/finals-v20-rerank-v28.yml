@@ -1,0 +1,81 @@
+name: Finals V28 sparse podium relearning and replacement
+on:
+  push:
+    branches: [research/finals-v20-sparse-rerank-v28]
+    paths:
+      - 'research/finals_v20_rerank_v28/**'
+      - '.github/workflows/finals-v20-rerank-v28.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+env:
+  OMP_NUM_THREADS: '2'
+  OPENBLAS_NUM_THREADS: '2'
+  MKL_NUM_THREADS: '2'
+  PYTHONUNBUFFERED: '1'
+jobs:
+  learn:
+    strategy:
+      fail-fast: false
+      matrix:
+        kind: [linear, tree]
+        design: [base55, base113, gate, all_context]
+        arch: [joint, sequential]
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            research/finals_v20_rerank_v28
+            research/finals_v20_sparse_v27
+            research/finals_v20_breadth_v25
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install numpy==1.26.4 scipy==1.13.1 scikit-learn==1.5.2 joblib==1.4.2 xgboost==2.1.4
+      - run: python research/finals_v20_rerank_v28/train.py --self-test
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: sparse-extract-*
+          path: v27_source
+          github-token: ${{ github.token }}
+          run-id: 47531753505
+      - run: python -u research/finals_v20_rerank_v28/train.py --kind ${{ matrix.kind }} --design ${{ matrix.design }} --arch ${{ matrix.arch }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rerank-dev-${{ matrix.kind }}-${{ matrix.design }}-${{ matrix.arch }}
+          path: rerank_output/
+          if-no-files-found: error
+  final:
+    needs: learn
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            research/finals_v20_rerank_v28
+            research/finals_v20_sparse_v27
+            research/finals_v20_breadth_v25
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install numpy==1.26.4 scipy==1.13.1 scikit-learn==1.5.2 joblib==1.4.2 xgboost==2.1.4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: sparse-extract-*
+          path: v27_source
+          github-token: ${{ github.token }}
+          run-id: 47531753505
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: rerank-dev-*
+          path: v28_dev
+      - run: python -u research/finals_v20_rerank_v28/train.py --final
+      - uses: actions/upload-artifact@v4
+        with:
+          name: finals-v28-rerank-report
+          path: rerank_output/
+          if-no-files-found: error
