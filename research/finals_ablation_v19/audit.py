@@ -163,7 +163,8 @@ def audit(name):
   q={"metrics":m,"paired":d,"development_support":evidence,"holdout_cohorts":bands(rs[2],base[2])}
   out["results"][key]=q
   print("ABLATION",key,v17.json_text({"metrics":m,"paired":d,"development_support":evidence}),flush=True)
-  dump(OUT/f"{name}_{key}_rows.json",rs[2])
+  safe_key=key.replace(":","_")
+  dump(OUT/f"{name}_{safe_key}_rows.json",rs[2])
  dump(OUT/f"{name}.json",out)
  print("BASELINE_FAILURES",v17.json_text(out["baseline_failures"]),flush=True)
  print("DONE",name,len(variants),flush=True)
