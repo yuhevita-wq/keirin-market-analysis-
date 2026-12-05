@@ -1,0 +1,84 @@
+name: Finals V25 V20 breadth root cause diagnosis
+on:
+  push:
+    branches: [research/finals-v20-breadth-cause-v25]
+    paths:
+      - 'research/finals_v20_breadth_v25/**'
+      - '.github/workflows/finals-v20-breadth-v25.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+env:
+  OMP_NUM_THREADS: '2'
+  OPENBLAS_NUM_THREADS: '2'
+  MKL_NUM_THREADS: '2'
+  PYTHONUNBUFFERED: '1'
+jobs:
+  extract:
+    strategy:
+      fail-fast: false
+      matrix:
+        window: [1, 2, 3, 4]
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: 'research/finals*/'
+          sparse-checkout-cone-mode: false
+          fetch-depth: 1
+          lfs: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install numpy==1.26.4 scipy==1.13.1 scikit-learn==1.5.2 joblib==1.4.2 xgboost==2.1.4
+      - run: python research/finals_v20_breadth_v25/diagnose.py --self-test
+      - uses: actions/download-artifact@v4
+        with:
+          name: v19-prepared
+          path: ablation_prepared
+          github-token: ${{ github.token }}
+          run-id: 47382652119
+      - uses: actions/download-artifact@v4
+        if: matrix.window == 4
+        with:
+          name: finals-v21-allocation
+          path: v21
+          github-token: ${{ github.token }}
+          run-id: 47463412470
+      - uses: actions/download-artifact@v4
+        if: matrix.window == 4
+        with:
+          name: v20-refit-v18_head_context
+          path: v20
+          github-token: ${{ github.token }}
+          run-id: 47460378442
+      - run: python -u research/finals_v20_breadth_v25/diagnose.py --extract ${{ matrix.window }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: breadth-window-${{ matrix.window }}
+          path: breadth_output/
+          if-no-files-found: error
+  diagnose:
+    needs: extract
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: research/finals_v20_breadth_v25
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install numpy==1.26.4 scipy==1.13.1 scikit-learn==1.5.2 joblib==1.4.2 xgboost==2.1.4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: breadth-window-*
+          path: all_breadth
+      - run: python -u research/finals_v20_breadth_v25/diagnose.py --aggregate
+      - uses: actions/upload-artifact@v4
+        with:
+          name: finals-v25-breadth-cause-report
+          path: breadth_output/
+          if-no-files-found: error
