@@ -415,8 +415,15 @@ def better_on_both_development(periods):
     return max(eligible, key=lambda n: min(p[n]["net_delta_yen"] for p in periods)) if eligible else "upstream"
 
 
+def json_scalar(value):
+    if isinstance(value, np.generic):
+        return value.item()
+    raise TypeError(f"unsupported JSON value: {type(value).__name__}")
+
+
 def dump(name, data):
-    (OUT / name).write_text(json.dumps(data, ensure_ascii=False, indent=2, allow_nan=False))
+    (OUT / name).write_text(json.dumps(data, ensure_ascii=False, indent=2, allow_nan=False,
+                                      default=json_scalar))
 
 
 def study():
@@ -507,6 +514,7 @@ def self_test():
     x = outcome(f, n - 1, 100., ids)
     y = outcome(f, n - 1, 100., [0, n - 1])
     assert paired([y], [x], [(f, target(row))])["net_delta_yen"] == 10000
+    assert json.loads(json.dumps({"hits": np.int64(2)}, default=json_scalar)) == {"hits": 2}
     print("STAGE TESTS PASSED", flush=True)
 
 
