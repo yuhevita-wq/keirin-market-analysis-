@@ -1,0 +1,97 @@
+name: Finals V23 supervised foundations learning
+on:
+  push:
+    branches: [research/finals-learning-foundations-v23]
+    paths:
+      - 'research/finals_foundations_v23/**'
+      - '.github/workflows/finals-foundations-v23.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+env:
+  OMP_NUM_THREADS: '2'
+  OPENBLAS_NUM_THREADS: '2'
+  MKL_NUM_THREADS: '2'
+  PYTHONUNBUFFERED: '1'
+jobs:
+  probability:
+    strategy:
+      fail-fast: false
+      matrix:
+        block: [raw, upstream, derived, all]
+        architecture: [joint, factorized]
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: research/finals_foundations_v23
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install numpy==1.26.4 scipy==1.13.1 scikit-learn==1.5.2 joblib==1.4.2 xgboost==2.1.4
+      - run: python research/finals_foundations_v23/train.py --self-test
+      - uses: actions/download-artifact@v4
+        with:
+          name: v19-prepared
+          path: ablation_prepared
+          github-token: ${{ github.token }}
+          run-id: 47382652119
+      - run: python -u research/finals_foundations_v23/train.py --block ${{ matrix.block }} --architecture ${{ matrix.architecture }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: foundations-${{ matrix.block }}-${{ matrix.architecture }}
+          path: foundation_output/
+          if-no-files-found: error
+  payout:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: research/finals_foundations_v23
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install numpy==1.26.4 scipy==1.13.1 scikit-learn==1.5.2 joblib==1.4.2 xgboost==2.1.4
+      - uses: actions/download-artifact@v4
+        with:
+          name: v19-prepared
+          path: ablation_prepared
+          github-token: ${{ github.token }}
+          run-id: 47382652119
+      - run: python -u research/finals_foundations_v23/train.py --payout
+      - uses: actions/upload-artifact@v4
+        with:
+          name: foundations-payout
+          path: foundation_output/
+          if-no-files-found: error
+  compare:
+    needs: [probability, payout]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: research/finals_foundations_v23
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install numpy==1.26.4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: foundations-*
+          path: all_foundations
+      - uses: actions/download-artifact@v4
+        with:
+          name: finals-v22-frozen-trace
+          path: frozen_exact
+          github-token: ${{ github.token }}
+          run-id: 47472862039
+      - run: python -u research/finals_foundations_v23/aggregate.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: foundations-v23-report
+          path: foundation_report/
+          if-no-files-found: error
