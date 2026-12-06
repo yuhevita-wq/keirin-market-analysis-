@@ -1,0 +1,154 @@
+name: Finals V30 final conclusion and Work lock
+on:
+  push:
+    branches: [research/finals-final-lock-v30]
+    paths:
+      - 'research/finals_final_lock_v30/**'
+      - '.github/workflows/finals-v30-final-lock.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+env:
+  OMP_NUM_THREADS: '2'
+  OPENBLAS_NUM_THREADS: '2'
+  MKL_NUM_THREADS: '2'
+  PYTHONUNBUFFERED: '1'
+jobs:
+  conclusion:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            research/finals_final_lock_v30
+            research/finals_v20_forced_v29
+            research/finals_v20_rerank_v28
+            research/finals_v20_sparse_v27
+            research/finals_v20_breadth_v25
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install numpy==1.26.4 scipy==1.13.1 scikit-learn==1.5.2 joblib==1.4.2 xgboost==2.1.4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: sparse-extract-*
+          path: v27_source
+          github-token: ${{ github.token }}
+          run-id: 47531753505
+      - uses: actions/download-artifact@v4
+        with:
+          name: finals-v28-rerank-report
+          path: v28_report
+          github-token: ${{ github.token }}
+          run-id: 47538422367
+      - uses: actions/download-artifact@v4
+        with:
+          name: finals-v29-forced-report
+          path: v29_report
+          github-token: ${{ github.token }}
+          run-id: 47627105454
+      - run: python -u research/finals_final_lock_v30/conclude.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: finals-v30-conclusion
+          path: final_lock/
+          if-no-files-found: error
+          retention-days: 90
+  work-lock:
+    needs: conclusion
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: 'research/finals*/'
+          sparse-checkout-cone-mode: false
+          fetch-depth: 1
+          lfs: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install numpy==1.26.4 scipy==1.13.1 scikit-learn==1.5.2 joblib==1.4.2 xgboost==2.1.4
+      - uses: actions/download-artifact@v4
+        with:
+          name: finals-v30-conclusion
+          path: final_lock
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: sparse-extract-*
+          path: v27_source
+          github-token: ${{ github.token }}
+          run-id: 47531753505
+      - uses: actions/download-artifact@v4
+        with:
+          name: finals-v28-rerank-report
+          path: v28_report
+          github-token: ${{ github.token }}
+          run-id: 47538422367
+      - uses: actions/download-artifact@v4
+        with:
+          name: relationship-prepared
+          path: relationship_prepared
+          github-token: ${{ github.token }}
+          run-id: 47229293094
+      - uses: actions/download-artifact@v4
+        with:
+          name: relationship-role-conditional
+          path: v5_validation
+          github-token: ${{ github.token }}
+          run-id: 47229293094
+      - uses: actions/download-artifact@v4
+        with:
+          name: finals-v5-relationship-report
+          path: v5_final
+          github-token: ${{ github.token }}
+          run-id: 47229293094
+      - uses: actions/download-artifact@v4
+        with:
+          name: relevant-3rentan
+          path: v9
+          github-token: ${{ github.token }}
+          run-id: 47269409030
+      - uses: actions/download-artifact@v4
+        with:
+          name: selection-3rentan
+          path: v10
+          github-token: ${{ github.token }}
+          run-id: 47273319937
+      - uses: actions/download-artifact@v4
+        with:
+          name: finals-v17-marginal-3rentan
+          path: v17
+          github-token: ${{ github.token }}
+          run-id: 47335654904
+      - uses: actions/download-artifact@v4
+        with:
+          name: finals-v21-allocation
+          path: v21
+          github-token: ${{ github.token }}
+          run-id: 47463412470
+      - uses: actions/download-artifact@v4
+        with:
+          name: v20-refit-v18_head_context
+          path: v20_expected
+          github-token: ${{ github.token }}
+          run-id: 47460378442
+      - run: python -u research/finals_final_lock_v30/infer.py --parity
+      - run: python -u research/finals_final_lock_v30/infer.py --package
+      - run: |
+          cd work_bundle
+          python -u research/finals_final_lock_v30/infer.py --verify-bundle
+      - uses: actions/upload-artifact@v4
+        with:
+          name: finals-v30-work-bundle
+          path: work_bundle/
+          if-no-files-found: error
+          retention-days: 90
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: finals-v30-parity
+          path: final_lock/parity*.json
+          if-no-files-found: warn
