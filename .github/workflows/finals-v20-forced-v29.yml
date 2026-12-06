@@ -1,0 +1,114 @@
+name: Finals V29 forced two-ticket research
+on:
+  push:
+    branches: [research/finals-v20-forced-v29]
+    paths:
+      - 'research/finals_v20_forced_v29/**'
+      - '.github/workflows/finals-v20-forced-v29.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+env:
+  OMP_NUM_THREADS: '2'
+  OPENBLAS_NUM_THREADS: '2'
+  MKL_NUM_THREADS: '2'
+  PYTHONUNBUFFERED: '1'
+jobs:
+  probability:
+    strategy:
+      fail-fast: false
+      matrix:
+        kind: [linear, tree]
+        design: [base55, base113, gate, all_context]
+        arch: [joint, sequential]
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            research/finals_v20_forced_v29
+            research/finals_v20_rerank_v28
+            research/finals_v20_sparse_v27
+            research/finals_v20_breadth_v25
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install numpy==1.26.4 scipy==1.13.1 scikit-learn==1.5.2 joblib==1.4.2 xgboost==2.1.4
+      - run: python research/finals_v20_forced_v29/train.py --self-test
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: sparse-extract-*
+          path: v27_source
+          github-token: ${{ github.token }}
+          run-id: 47531753505
+      - run: python -u research/finals_v20_forced_v29/train.py --family probability --kind ${{ matrix.kind }} --design ${{ matrix.design }} --arch ${{ matrix.arch }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: forced-dev-prob-${{ matrix.kind }}-${{ matrix.design }}-${{ matrix.arch }}
+          path: forced_output/
+          if-no-files-found: error
+  gross:
+    strategy:
+      fail-fast: false
+      matrix:
+        design: [base55, base113, gate, all_context]
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            research/finals_v20_forced_v29
+            research/finals_v20_rerank_v28
+            research/finals_v20_sparse_v27
+            research/finals_v20_breadth_v25
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install numpy==1.26.4 scipy==1.13.1 scikit-learn==1.5.2 joblib==1.4.2 xgboost==2.1.4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: sparse-extract-*
+          path: v27_source
+          github-token: ${{ github.token }}
+          run-id: 47531753505
+      - run: python -u research/finals_v20_forced_v29/train.py --family gross --design ${{ matrix.design }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: forced-dev-gross-${{ matrix.design }}
+          path: forced_output/
+          if-no-files-found: error
+  final:
+    needs: [probability, gross]
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            research/finals_v20_forced_v29
+            research/finals_v20_rerank_v28
+            research/finals_v20_sparse_v27
+            research/finals_v20_breadth_v25
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install numpy==1.26.4 scipy==1.13.1 scikit-learn==1.5.2 joblib==1.4.2 xgboost==2.1.4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: sparse-extract-*
+          path: v27_source
+          github-token: ${{ github.token }}
+          run-id: 47531753505
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: forced-dev-*
+          path: v29_dev
+      - run: python -u research/finals_v20_forced_v29/train.py --final
+      - uses: actions/upload-artifact@v4
+        with:
+          name: finals-v29-forced-report
+          path: forced_output/
+          if-no-files-found: error
