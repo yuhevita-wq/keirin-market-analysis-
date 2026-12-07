@@ -1,0 +1,48 @@
+name: Finals meeting-history scale study
+on:
+  push:
+    branches: [research/finals-meeting-history-scale]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: finals-meeting-history-scale-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  train:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    env:
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "3"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            research/finals_meeting_history_scale
+            data/grade_races/g1g2
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Download fixed data revisions
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/keirin-input" "$RUNNER_TEMP/keirin-artifact"
+          python research/finals_meeting_history_scale/fetch_archives.py --destination "$RUNNER_TEMP/keirin-input" --g12 data/grade_races/g1g2
+      - name: Build and audit development and evaluation data
+        run: python research/finals_meeting_history_scale/build_data.py --sources "$RUNNER_TEMP/keirin-input" --out "$RUNNER_TEMP/keirin-artifact"
+      - name: Install training dependencies
+        run: python -m pip install -r research/finals_meeting_history_scale/requirements.txt
+      - name: Fit and evaluate chronological folds
+        run: python -u research/finals_meeting_history_scale/train_scale.py --out "$RUNNER_TEMP/keirin-artifact"
+      - name: Audit all stakes and settlements
+        run: python research/finals_meeting_history_scale/verify_scale.py --out "$RUNNER_TEMP/keirin-artifact"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: finals-meeting-history-scale
+          path: ${{ runner.temp }}/keirin-artifact/
+          if-no-files-found: warn
+          retention-days: 30
