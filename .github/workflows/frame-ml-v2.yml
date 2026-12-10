@@ -1,0 +1,79 @@
+name: Frame ML V2 - strict ability and full line learning
+on:
+  push:
+    branches: ['research/frame-ml-v1']
+    paths:
+      - 'research/frame_ml/train_v2.py'
+      - '.github/workflows/frame-ml-v2.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: frame-ml-v2
+  cancel-in-progress: false
+jobs:
+  train:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      PYTHONUNBUFFERED: '1'
+      OMP_NUM_THREADS: '4'
+      OPENBLAS_NUM_THREADS: '4'
+      MKL_NUM_THREADS: '4'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /research/frame_ml/
+            /data/grade_races/**/*.zip
+            /data/2023/s_class_f1_all_parts/**/entries.csv
+            /data/2023/s_class_f1_all_parts/**/races.csv
+            /data/2023/s_class_f1_all_parts/**/payouts.csv
+            /data/2024/s_class_f1_all_parts/**/entries.csv
+            /data/2024/s_class_f1_all_parts/**/races.csv
+            /data/2024/s_class_f1_all_parts/**/payouts.csv
+            /data/2025/s_class_f1_all_parts/**/entries.csv
+            /data/2025/s_class_f1_all_parts/**/races.csv
+            /data/2025/s_class_f1_all_parts/**/payouts.csv
+            /data/2026_h1/s_class_f1_all/entries.csv
+            /data/2026_h1/s_class_f1_all/races.csv
+            /data/2026_h1/s_class_f1_all/payouts.csv
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install reproducible ML environment
+        run: pip install numpy==2.2.6 pandas==2.2.3 scikit-learn==1.6.1 threadpoolctl==3.6.0
+      - name: Verify candidate math and fit on real chronological archives
+        run: |
+          python -m py_compile research/frame_ml/train_v2.py
+          python research/frame_ml/train_v2.py
+      - name: Upload coverage and aggregate evaluation only
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: frame-ml-v2-report
+          path: research/frame_ml/output_v2/*.json
+          if-no-files-found: warn
+          retention-days: 90
+      - name: Write result to workflow summary
+        if: always()
+        run: |
+          python - <<'PY'
+          import json,os
+          from pathlib import Path
+          p=Path("research/frame_ml/output_v2/summary.json")
+          c=Path("research/frame_ml/output_v2/coverage.json")
+          with open(os.environ["GITHUB_STEP_SUMMARY"],"a") as f:
+              if not p.exists():
+                  f.write("Training has not completed. See logs and coverage artifact.\n")
+                  if c.exists(): f.write(str(json.loads(c.read_text())["strict_counts"]))
+              else:
+                  d=json.loads(p.read_text())
+                  f.write("## Frame ML V2 - common comparison period\n")
+                  f.write(str(d["coverage"]["strict_counts"])+"\n\n")
+                  for market,x in d["models"].items():
+                      name=x["selected_by_validation_logloss"]
+                      f.write("### "+market+" / "+name+"\n")
+                      f.write("    "+json.dumps(x["selected_scores"]["test"],ensure_ascii=False)+"\n")
+          PY
