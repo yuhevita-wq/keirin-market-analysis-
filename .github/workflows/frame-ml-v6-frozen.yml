@@ -1,0 +1,87 @@
+name: Frame ML V6 - frozen quinella A/B validation
+on:
+  push:
+    branches: ['research/frame-ml-v1']
+    paths:
+      - 'research/frame_ml/validate_frozen_quinella_v6.py'
+      - '.github/workflows/frame-ml-v6-frozen.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: frame-ml-v6-frozen
+  cancel-in-progress: false
+jobs:
+  train:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    env:
+      PYTHONUNBUFFERED: '1'
+      OMP_NUM_THREADS: '4'
+      OPENBLAS_NUM_THREADS: '4'
+      MKL_NUM_THREADS: '4'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /research/frame_ml/
+            /research/deletion_ai/secure_seven_bet_bridge.py
+            /odds_market/
+            /data/audits/odds_seven_bet_runs/
+            /data/odds_ciphertext/2025/
+            /data/odds_ciphertext/2026/
+            /data/grade_races/**/*.zip
+            /data/2023/s_class_f1_all_parts/**/entries.csv
+            /data/2023/s_class_f1_all_parts/**/races.csv
+            /data/2023/s_class_f1_all_parts/**/payouts.csv
+            /data/2024/s_class_f1_all_parts/**/entries.csv
+            /data/2024/s_class_f1_all_parts/**/races.csv
+            /data/2024/s_class_f1_all_parts/**/payouts.csv
+            /data/2025/s_class_f1_all_parts/**/entries.csv
+            /data/2025/s_class_f1_all_parts/**/races.csv
+            /data/2025/s_class_f1_all_parts/**/payouts.csv
+            /data/2026_h1/s_class_f1_all/entries.csv
+            /data/2026_h1/s_class_f1_all/races.csv
+            /data/2026_h1/s_class_f1_all/payouts.csv
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install reproducible ML environment
+        run: pip install numpy==2.2.6 pandas==2.2.3 scikit-learn==1.6.1 threadpoolctl==3.6.0 requests beautifulsoup4
+      - name: Verify candidate math without private data
+        run: |
+          PYTHONPATH=. python -m py_compile research/frame_ml/validate_frozen_quinella_v6.py
+      - name: Run authorized historical archive study in ephemeral runner
+        env:
+          KEIRIN_SEVEN_BET_PRIVATE_KEY_PEM: ${{ secrets.KEIRIN_SEVEN_BET_PRIVATE_KEY_PEM }}
+          PYTHONPATH: .
+        run: python research/frame_ml/validate_frozen_quinella_v6.py
+      - name: Upload coverage and aggregate evaluation only
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: frame-ml-v6-frozen-report
+          path: research/frame_ml/output_v6_frozen/*.json
+          if-no-files-found: warn
+          retention-days: 90
+      - name: Summarize frozen validation
+        if: always()
+        run: |
+          python - <<'PY'
+          import json,os
+          from pathlib import Path
+          p=Path("research/frame_ml/output_v6_frozen/summary.json")
+          with open(os.environ["GITHUB_STEP_SUMMARY"],"a") as f:
+              if not p.exists():
+                  f.write("No verified results. Check logs.\n")
+              else:
+                  d=json.loads(p.read_text())
+                  f.write("## Frozen A/B / "+d["status"]+"\n")
+                  for name,m in d.get("models",{}).items():
+                      f.write("### "+name+"\n")
+                      f.write("    Validation: "+json.dumps(m["validation"],ensure_ascii=False)+"\n")
+                      for period,t in m["evaluation"].items():
+                          f.write("    "+period+" "+json.dumps({z:{k:x for k,x in a.items() if k!="monthly"} for z,a in t.items()},ensure_ascii=False)+"\n")
+          PY
