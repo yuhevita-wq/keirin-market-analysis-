@@ -1,0 +1,90 @@
+name: Frame ML V13 - fixed structure validation
+on:
+  push:
+    branches: ['research/frame-ml-v1']
+    paths:
+      - 'research/frame_ml/structure_check_v13.py'
+      - '.github/workflows/frame-ml-v13-check.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: frame-ml-v13-check
+  cancel-in-progress: false
+jobs:
+  train:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    env:
+      PYTHONUNBUFFERED: '1'
+      OMP_NUM_THREADS: '4'
+      OPENBLAS_NUM_THREADS: '4'
+      MKL_NUM_THREADS: '4'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /research/frame_ml/
+            /research/deletion_ai/secure_seven_bet_bridge.py
+            /odds_market/
+            /data/audits/odds_seven_bet_runs/
+            /data/odds_ciphertext/2023/
+            /data/odds_ciphertext/2024/
+            /data/odds_ciphertext/2025/
+            /data/odds_ciphertext/2026/
+            /data/grade_races/**/*.zip
+            /data/2023/s_class_f1_all_parts/**/entries.csv
+            /data/2023/s_class_f1_all_parts/**/races.csv
+            /data/2023/s_class_f1_all_parts/**/payouts.csv
+            /data/2024/s_class_f1_all_parts/**/entries.csv
+            /data/2024/s_class_f1_all_parts/**/races.csv
+            /data/2024/s_class_f1_all_parts/**/payouts.csv
+            /data/2025/s_class_f1_all_parts/**/entries.csv
+            /data/2025/s_class_f1_all_parts/**/races.csv
+            /data/2025/s_class_f1_all_parts/**/payouts.csv
+            /data/2026_h1/s_class_f1_all/**/entries.csv
+            /data/2026_h1/s_class_f1_all/**/races.csv
+            /data/2026_h1/s_class_f1_all/**/payouts.csv
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install reproducible ML environment
+        run: pip install numpy==2.2.6 pandas==2.2.3 scikit-learn==1.6.1 threadpoolctl==3.6.0 requests beautifulsoup4
+      - name: Verify candidate math without private data
+        run: |
+          PYTHONPATH=. python -m py_compile research/frame_ml/structure_check_v13.py
+      - name: Run authorized historical archive study in ephemeral runner
+        env:
+          KEIRIN_SEVEN_BET_PRIVATE_KEY_PEM: ${{ secrets.KEIRIN_SEVEN_BET_PRIVATE_KEY_PEM }}
+          PYTHONPATH: .
+        run: python research/frame_ml/structure_check_v13.py
+      - name: Upload coverage and aggregate evaluation only
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: frame-ml-v13-check-report
+          path: research/frame_ml/output_v13_structure_check/*.json
+          if-no-files-found: warn
+          retention-days: 90
+      - name: Summarize fixed structure validation
+        if: always()
+        run: |
+          python - <<'PY'
+          import json,os
+          from pathlib import Path
+          p=Path("research/frame_ml/output_v13_structure_check/summary.json")
+          with open(os.environ["GITHUB_STEP_SUMMARY"],"a") as f:
+              if not p.exists():
+                  f.write("No verified results. Check logs.\n")
+              else:
+                  d=json.loads(p.read_text())
+                  f.write("## Fixed structure validation / "+d["status"]+"\n")
+                  for period,v in d["periods"].items():
+                      f.write("### "+period+"\n")
+                      for market,z in v.items():
+                          f.write("#### "+market+"\n")
+                          for name,a in z.items():
+                              f.write("    "+name+" "+json.dumps({k:a.get(k) for k in ("races","tickets","hits","roi_pct","net_yen","day_bootstrap_roi95","settled_outside_original_structure_hits")},ensure_ascii=False)+"\n")
+          PY
