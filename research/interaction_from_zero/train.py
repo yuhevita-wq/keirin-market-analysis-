@@ -90,9 +90,12 @@ def load():
             for k in NUM+CAT+["player_name","prefecture","source_rider_id","race_date","last200"]:
                 if k not in m: m[k]=""
             m["race_date"]=pd.to_datetime(m.race_date,errors="coerce")
-            fallback=pd.to_datetime(m.race_id.str[2:10],format="%Y%m%d",errors="coerce")
+            meeting_start=pd.to_datetime(m.race_id.str[2:10],format="%Y%m%d",errors="coerce")
+            meeting_day=pd.to_numeric(m.race_id.str[10:12],errors="coerce")
+            fallback=meeting_start+pd.to_timedelta(meeting_day.where(meeting_day>=1)-1,unit="D")
             m["race_date"]=m.race_date.fillna(fallback)
             bad_dates=m.race_date.isna()|(m.race_date!=fallback)
+            a["date_mismatch_races"]=int(m.loc[bad_dates,"race_id"].nunique())
             m=m[~m.race_id.isin(m.loc[bad_dates,"race_id"])]
             for k in NUM+["line_id","line_position","line_size","last200"]:m[k]=pd.to_numeric(m[k],errors="coerce")
             m["source"]=source
