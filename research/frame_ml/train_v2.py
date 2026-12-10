@@ -33,11 +33,12 @@ def clean(r,e):
     groups=defaultdict(list)
     for c,(i,p,n) in line.items():groups[i].append(c)
     groups={i:sorted(cs,key=lambda c:line[c][1]) for i,cs in groups.items()}
-    abilities={c:np.array([v1.num(e[c][f]) for f in REQUIRED]) for c in range(1,10)}
+    line_vars=["score","b_count","win_rate","top2_rate","top3_rate","nige_count","sashi_count"]
+    abilities={c:np.array([v1.num(e[c][f]) for f in line_vars]) for c in range(1,10)}
     lineinfo={}
     for i,cs in groups.items():
         arr=np.array([abilities[c] for c in cs])
-        lineinfo[i]=np.r_[len(cs),arr.mean(0),arr.max(0),abilities[cs[0]],abilities[cs[1]] if len(cs)>1 else np.full(len(REQUIRED),np.nan)]
+        lineinfo[i]=np.r_[len(cs),arr.mean(0),arr.max(0),abilities[cs[0]],abilities[cs[1]] if len(cs)>1 else np.full(len(line_vars),np.nan)]
     def rider(c):
         i,p,n=line[c]; rivals=[v for j,v in lineinfo.items() if j!=i]
         own=lineinfo[i]
