@@ -1,0 +1,68 @@
+name: Interaction research from zero — two stages
+on:
+  push:
+    branches:
+      - research/interaction-from-zero-20261211
+    paths:
+      - 'research/interaction_from_zero/**'
+      - '.github/workflows/interaction-from-zero.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  study:
+    runs-on: ubuntu-latest
+    timeout-minutes: 170
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /research/interaction_from_zero/
+            /data/2023/**/entries.csv*
+            /data/2023/**/races.csv*
+            /data/2023/**/results.csv*
+            /data/2024/**/entries.csv*
+            /data/2024/**/races.csv*
+            /data/2024/**/results.csv*
+            /data/2025/**/entries.csv*
+            /data/2025/**/races.csv*
+            /data/2025/**/results.csv*
+            /data/2026*/**/entries.csv*
+            /data/2026*/**/races.csv*
+            /data/2026*/**/results.csv*
+            /data/a_class_12/**/entries.csv*
+            /data/a_class_12/**/races.csv*
+            /data/a_class_12/**/results.csv*
+            /data/a3_challenge/**/entries.csv*
+            /data/a3_challenge/**/races.csv*
+            /data/a3_challenge/**/results.csv*
+            /data/girls_universe/**/entries.csv*
+            /data/girls_universe/**/races.csv*
+            /data/girls_universe/**/results.csv*
+            /data/rider_condition_2026_backfill/**/entries.csv*
+            /data/rider_condition_2026_backfill/**/races.csv*
+            /data/rider_condition_2026_backfill/**/results.csv*
+            /data/rider_condition_gap_2026/**/entries.csv*
+            /data/rider_condition_gap_2026/**/races.csv*
+            /data/rider_condition_gap_2026/**/results.csv*
+            /data/unarchived_races_v1/**/entries.csv*
+            /data/unarchived_races_v1/**/races.csv*
+            /data/unarchived_races_v1/**/results.csv*
+            /data/grade_races/**/*.zip
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: |
+          pip install numpy==2.2.6 pandas==2.2.3 scipy==1.15.3
+          pip install torch==2.7.1 --index-url https://download.pytorch.org/whl/cpu
+      - name: Verify input and execute both learning stages
+        run: |
+          find data -name 'entries.csv*' | wc -l
+          python -u research/interaction_from_zero/train.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: interaction-study-v1
+          path: interaction-study-output/
+          if-no-files-found: warn
