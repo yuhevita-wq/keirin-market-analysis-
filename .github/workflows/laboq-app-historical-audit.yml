@@ -24,14 +24,12 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: yuhevita-wq/G3
-          ref: 4dbd1485f2b56fb61391ed32589d65692dcaa972
+          ref: 9314b353e7424c7ff0ddeb787ad68be0b25550c3
           path: app
           persist-credentials: false
           sparse-checkout: |
             laboq/package.json
             laboq/lib
-            laboq/app/globals.css
-            laboq/public/favicon.svg
             laboq/three-pillars
           sparse-checkout-cone-mode: false
       - uses: actions/setup-node@v4
@@ -83,6 +81,23 @@ jobs:
             assert.equal(total.settledStake, balances.reduce((sum, row) => sum + row.stake, 0));
             assert.equal(total.paid, balances.reduce((sum, row) => sum + row.paid, 0));
           }
-          console.log(JSON.stringify({ historical_races: details.length, scored: ledger.totals.map(({ scoredRaces }) => scoredRaces),
-            finish_order_available: details.filter(({finishes}) => finishes?.length).length }));
+          const daily = await Promise.all(['2026-09-05', '2026-09-06'].map((day) => get('ledger?phase=final&day=' + day)));
+          const range = 'performance?phase=final&start=2026-09-05&end=2026-09-06';
+          let report = await get(range);
+          for (let attempt = 0; report.status !== 'ready' && attempt < 45; attempt++) {
+            await new Promise((resolve) => setTimeout(resolve, 1000));
+            report = await get(range);
+          }
+          assert.equal(report.status, 'ready');
+          assert.equal(report.days, 2);
+          for (const model of report.totals) {
+            const days = daily.map(({ totals }) => totals.find((row) => row.id === model.id));
+            for (const key of ['scoredRaces', 'candidateRaces', 'settledRaces', 'hitRaces', 'hits', 'settledStake', 'paid', 'profit']) {
+              assert.equal(model[key], days.reduce((sum, day) => sum + day[key], 0), model.id + '/' + key);
+            }
+            assert.deepEqual(model.series.map((point) => point.daily), days.map((day) => day.profit));
+            assert.equal(model.series.at(-1).profit, model.profit);
+          }
+          console.log(JSON.stringify({ historical_races: daily.map(({ totals }) => totals[0].scoredRaces),
+            cumulative_days: report.days, models: report.totals.length }));
           JS
