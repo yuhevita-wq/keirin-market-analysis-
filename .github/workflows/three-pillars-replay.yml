@@ -1,0 +1,34 @@
+name: Three pillars frozen replay audit
+on:
+  push:
+    branches: [research/laboq-three-pillars-handoff]
+    paths:
+      - 'three_pillars_*.py'
+      - 'three_pillars_models.json'
+      - '.github/workflows/three-pillars-replay.yml'
+permissions:
+  contents: read
+jobs:
+  replay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      OPENBLAS_NUM_THREADS: '1'
+      OMP_NUM_THREADS: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install numpy scipy
+      - name: Frozen inference replay (no training)
+        env:
+          KEIRIN_SEVEN_BET_PRIVATE_KEY_PEM: ${{ secrets.KEIRIN_SEVEN_BET_PRIVATE_KEY_PEM }}
+        run: |
+          python -m py_compile three_pillars_inference.py three_pillars_replay.py
+          python -u three_pillars_replay.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: three-pillars-replay
+          path: three_pillars_replay.json
+          if-no-files-found: error
