@@ -1,0 +1,78 @@
+name: Finalize existing A3 pass2 artifacts only
+on:
+  push:
+    branches: [research/complete-race-data-inventory-20261211]
+    paths:
+      - '.github/workflows/complete-inventory-a3-finalize.yml'
+permissions:
+  contents: write
+  actions: read
+jobs:
+  finalize:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: research/complete-race-data-inventory-20261211
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /pyproject.toml
+            /README.md
+            /src/
+            /research/complete_inventory_a3_pass2/
+            /research/complete_inventory_bias/
+            /research/complete_race_inventory/
+            /odds_market/
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -e '.[scrape]'
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: '48750620767'
+          name: a3-pass2-2023-03
+          path: repair-output
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: '48750620767'
+          name: a3-pass2-2023-04
+          path: repair-output
+      - name: Validate artifact files and merge existing verified records
+        env:
+          KEIRIN_SEVEN_BET_PRIVATE_KEY_PEM: ${{ secrets.KEIRIN_SEVEN_BET_PRIVATE_KEY_PEM }}
+        run: |
+          if test -f research/complete_race_inventory/repair-2023-a3-pass2/report.json; then
+            echo 'Already published; no duplicate additions'
+            exit 0
+          fi
+          python - <<'PY'
+          import json,hashlib
+          from pathlib import Path
+          p=Path('repair-output')
+          for month,target,added in [('2023-03',136,10),('2023-04',196,0)]:
+              r=json.loads((p/(month+'-repair.json')).read_text())
+              assert (r['month'],r['target'],r['added'],r['failed'])==(month,target,added,target-added)
+              for key in ('delta','failure_ledger'):
+                  a=r[key]
+                  assert hashlib.sha256((p/a['file']).read_bytes()).hexdigest()==a['sha256']
+          print('Both named artifacts verified')
+          PY
+          python -u research/complete_inventory_a3_pass2/merge.py
+          rm research/complete_race_inventory/dataset/manifest.json
+          python research/complete_race_inventory/publish.py
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          m=json.loads(Path('research/complete_race_inventory/dataset/manifest.json').read_text())
+          assert m['complete_races']==83593
+          assert next(r for r in m['years'] if r['year']==2023)['complete_all_offered_markets']==22151
+          PY
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add research/complete_race_inventory/dataset/ research/complete_race_inventory/repair-2023-a3-pass2/
+          git commit -m 'Merge verified ten A3 records from existing artifacts [skip ci]'
+          git push origin HEAD:refs/heads/research/complete-race-data-inventory-20261211
