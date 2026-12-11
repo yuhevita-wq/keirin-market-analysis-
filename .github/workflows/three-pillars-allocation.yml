@@ -1,0 +1,41 @@
+name: Three pillars allocation diagnostics
+on:
+  push:
+    branches: [research/three-pillars-allocation]
+    paths:
+      - 'three_pillars_allocation.py'
+      - '.github/workflows/three-pillars-allocation.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  analyze:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      OPENBLAS_NUM_THREADS: '1'
+      OMP_NUM_THREADS: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install numpy scipy
+      - name: Replay and compare allocation without training
+        env:
+          KEIRIN_SEVEN_BET_PRIVATE_KEY_PEM: ${{ secrets.KEIRIN_SEVEN_BET_PRIVATE_KEY_PEM }}
+        run: |
+          python -m py_compile three_pillars_allocation.py
+          python -u three_pillars_allocation.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: three-pillars-allocation-report
+          path: allocation-results/summary.json
+          if-no-files-found: error
+      - name: Save aggregates only
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add allocation-results/summary.json
+          git commit -m 'Save frozen three-pillar allocation diagnostics [skip ci]'
+          git push origin HEAD:refs/heads/research/three-pillars-allocation
