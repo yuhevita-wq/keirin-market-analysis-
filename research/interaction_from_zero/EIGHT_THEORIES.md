@@ -1,0 +1,10 @@
+# Eight independent external mathematical theory adaptations
+Each matrix job fits one distinct model; the only shared part is raw data and chronological evaluation. 2021–2024 fit; 2025 Q1/Q2 lock; 2025 H2 and 2026 H1 separate historical tests. Actual payouts only, 100 yen simulation, no real purchase. If no validation candidate meets gate, no test strategy is selected; diagnostics still run. Eight experiments are exploratory, not original-paper replications or prospective proof. Fixed data availability: 3連単 and 3連複, all validated fields and classes in the unencrypted joint archive. Market probabilities normalized inverse final odds; final odds may not be actionable before close. No production edits.
+- Higher order: Mayfield & Stouffer (2017) doi:10.1038/s41559-016-0062; focal-by-two-neighbour interaction terms, compared with additive/pair model.
+- Hodge: Jiang et al. (2011) doi:10.1007/s10107-010-0419-x; gradient/curl/harmonic edge-flow decomposition on rider rank-role categories, no individual identification claim.
+- Max entropy: Schneidman et al. (2006) doi:10.1038/nature04701; exact constrained occupancy distribution over podiums, one-body vs pair coupling.
+- Frustration: signed-network energy, exact enumeration of all binary partitions per race, learned covariance residual edge signs; doi:10.1093/pnasnexus/pgae046.
+- PID: Williams & Beer I_min specific information, conditional on price band; rank-band and line-role source joint information; finite-sample estimates and shrinkage correction.
+- Context dependent choice: Seshadri et al. (2019) https://proceedings.mlr.press/v97/seshadri19a.html ; sequential context-dependent utility, recomputed remaining choice set.
+- Invariant causal prediction: Peters et al. (2016) doi:10.1111/rssb.12167; linear residual mean/variance invariance screening across year-class environments; observational adaptation cannot establish causal identification.
+- Compositional: Aitchison CLR; positive score weights, B-rate pseudocount, line strength/size log ratios.
