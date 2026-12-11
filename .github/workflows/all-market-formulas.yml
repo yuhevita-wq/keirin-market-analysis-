@@ -1,0 +1,79 @@
+name: All seven markets — six probability formulas
+on:
+  push:
+    branches: [research/all-market-formulas-20261211]
+    paths:
+      - 'market_formulas.py'
+      - '.github/workflows/all-market-formulas.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compare:
+    strategy:
+      fail-fast: false
+      max-parallel: 7
+      matrix:
+        market: [2shatan, 2shafuku, wide, 3renpuku, 3rentan, 2wakutan, 2wakufuku]
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      OPENBLAS_NUM_THREADS: '2'
+      OMP_NUM_THREADS: '2'
+      MKL_NUM_THREADS: '2'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install numpy scipy
+      - name: Verify geometry, normalization, model smoke test
+        run: |
+          python -m py_compile market_formulas.py keirin_data.py
+          python - <<'PY'
+          import numpy as np
+          from market_formulas import geometry,cap,project,structural
+          for n in (5,6,7,9):
+              k,m=geometry(n)
+              p=np.ones(len(k['3rentan']))/len(k['3rentan'])
+              for market,keys in k.items():
+                  q=project(p,market,k,m)
+                  assert len(q)==len(keys) and np.isclose(q.sum(),1)
+              x=np.ones((2,len(k['wide'])))
+              x[0,0]=10000
+              q=cap(x,'wide')
+              assert np.all(q<=1/3+1e-6) and np.allclose(q.sum(1),1)
+          print('GEOMETRY_SMOKE_OK')
+          PY
+      - name: Fit 2023-24; compare all fixed participation thresholds
+        env:
+          KEIRIN_SEVEN_BET_PRIVATE_KEY_PEM: ${{ secrets.KEIRIN_SEVEN_BET_PRIVATE_KEY_PEM }}
+        run: python -u market_formulas.py --market ${{ matrix.market }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: formula-report-${{ matrix.market }}
+          path: formula-output/
+          if-no-files-found: error
+          retention-days: 90
+  summarize:
+    needs: compare
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: formula-report-*
+          merge-multiple: true
+          path: formula-results
+      - name: Verify all reports and publish only aggregate statistics
+        run: |
+          python summarize_formulas.py
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add formula-results/
+          git commit -m 'Save six-formula seven-market retrospective results [skip ci]'
+          git push origin HEAD:refs/heads/research/all-market-formulas-20261211
