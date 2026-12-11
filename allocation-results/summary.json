@@ -1,0 +1,1080 @@
+{
+  "scope": "2025 Jan to 2026 Sep; October separately due to coverage",
+  "frozen_model_version": "three-pillars-v1",
+  "races_read": 37228,
+  "period_races": {
+    "2025 H1 validation": 10813,
+    "2025 H2 validation": 11059,
+    "2026 H1 evaluation": 10450,
+    "2026 Jul-Sep evaluation": 4761,
+    "2026 Oct sparse evaluation": 145
+  },
+  "reference_ticket_counts": [
+    2889.0,
+    12018.0,
+    76.0
+  ],
+  "reference_fixed_weights": {
+    "equal_per_ticket": [
+      1.0,
+      1.0,
+      1.0
+    ],
+    "equal_model_reference": [
+      1.7287412022614517,
+      0.4155710878127254,
+      65.71491228070175
+    ],
+    "without_sparse_model": [
+      1.0050982759777285,
+      1.0050982759777285,
+      0.0
+    ],
+    "deduplicated_equal_ticket": [
+      1.0041552174787212,
+      1.0041552174787212,
+      1.0041552174787212
+    ]
+  },
+  "limitations": [
+    "Historical final odds and already reviewed evaluation periods, no untouched prospective validation",
+    "Fractional fixed weights only for comparison; no actual stake recommendations",
+    "Sparse RuLSIF sample and multiple retrospective comparisons limit inference",
+    "Daily P&L drawdown not actual bankroll drawdown or intraday risk",
+    "Block bootstrap intervals exploratory, unadjusted; no claims of profit"
+  ],
+  "periods": {
+    "2025 H1 validation": {
+      "days": 181,
+      "races": 10813,
+      "model_metrics": {
+        "cross_logit_trio": {
+          "tickets": 2889,
+          "stake_yen": 288900,
+          "return_yen": 297760,
+          "hits": 221,
+          "roi": 1.030668051228799
+        },
+        "cross_logit_wide": {
+          "tickets": 12018,
+          "stake_yen": 1201800,
+          "return_yen": 1149140,
+          "hits": 1584,
+          "roi": 0.9561823930770511
+        },
+        "rulsif_trio": {
+          "tickets": 76,
+          "stake_yen": 7600,
+          "return_yen": 9460,
+          "hits": 8,
+          "roi": 1.2447368421052631
+        }
+      },
+      "overlap_trio": {
+        "cross_only": {
+          "tickets": 2827,
+          "stake_yen": 282700,
+          "return_yen": 291340,
+          "hits": 216,
+          "roi": 1.0305624336752741
+        },
+        "shared": {
+          "tickets": 62,
+          "stake_yen": 6200,
+          "return_yen": 6420,
+          "hits": 5,
+          "roi": 1.0354838709677419
+        },
+        "rulsif_only": {
+          "tickets": 14,
+          "stake_yen": 1400,
+          "return_yen": 3040,
+          "hits": 3,
+          "roi": 2.1714285714285713
+        }
+      },
+      "daily_correlations": {
+        "cross_logit_trio__cross_logit_wide": {
+          "observations": 181,
+          "joint_active": 181,
+          "correlation_all": 0.13813177766671136,
+          "correlation_joint_active": 0.13813177766671136,
+          "joint_loss": 77,
+          "joint_profit": 25,
+          "opposite_sign": 78
+        },
+        "cross_logit_trio__rulsif_trio": {
+          "observations": 181,
+          "joint_active": 63,
+          "correlation_all": 0.04346715003330634,
+          "correlation_joint_active": 0.07645608648355466,
+          "joint_loss": 36,
+          "joint_profit": 4,
+          "opposite_sign": 22
+        },
+        "cross_logit_wide__rulsif_trio": {
+          "observations": 181,
+          "joint_active": 63,
+          "correlation_all": 0.07547397766022614,
+          "correlation_joint_active": 0.10919546508491892,
+          "joint_loss": 33,
+          "joint_profit": 3,
+          "opposite_sign": 27
+        }
+      },
+      "race_correlations": {
+        "cross_logit_trio__cross_logit_wide": {
+          "observations": 10813,
+          "joint_active": 1557,
+          "correlation_all": 0.08801334653745202,
+          "correlation_joint_active": 0.2391099607350054,
+          "joint_loss": 1150,
+          "joint_profit": 100,
+          "opposite_sign": 306
+        },
+        "cross_logit_trio__rulsif_trio": {
+          "observations": 10813,
+          "joint_active": 63,
+          "correlation_all": 0.07903438375435666,
+          "correlation_joint_active": 0.939044983964063,
+          "joint_loss": 57,
+          "joint_profit": 5,
+          "opposite_sign": 1
+        },
+        "cross_logit_wide__rulsif_trio": {
+          "observations": 10813,
+          "joint_active": 66,
+          "correlation_all": 0.01870933603393331,
+          "correlation_joint_active": 0.2614575138663881,
+          "joint_loss": 46,
+          "joint_profit": 4,
+          "opposite_sign": 16
+        }
+      },
+      "portfolios": {
+        "equal_per_ticket": {
+          "stake": 1498300.0,
+          "return": 1456360.0,
+          "roi": 0.9720082760461857,
+          "net": -41940.0,
+          "max_drawdown": 95050.0,
+          "max_drawdown_per_10000_staked": 634.3856370553294,
+          "daily_net_sd": 4160.433711627197,
+          "loss_days": 108,
+          "profit_days": 73,
+          "active_days": 181,
+          "exploratory_block_bootstrap_95": [
+            0.9031841376899875,
+            1.0443684909961493
+          ]
+        },
+        "equal_model_reference": {
+          "stake": 1498300.0,
+          "return": 1613962.4104099236,
+          "roi": 1.0771957621370378,
+          "net": 115662.41040992363,
+          "max_drawdown": 138763.10413140012,
+          "max_drawdown_per_10000_staked": 926.1369827898293,
+          "daily_net_sd": 17170.562316046326,
+          "loss_days": 128,
+          "profit_days": 53,
+          "active_days": 181,
+          "exploratory_block_bootstrap_95": [
+            0.8284507959076612,
+            1.381747454904404
+          ]
+        },
+        "without_sparse_model": {
+          "stake": 1498300.0,
+          "return": 1454276.6955121756,
+          "roi": 0.9706178305494063,
+          "net": -44023.3044878245,
+          "max_drawdown": 97343.76802844298,
+          "max_drawdown_per_10000_staked": 649.6947742671226,
+          "daily_net_sd": 4154.0196982528205,
+          "loss_days": 111,
+          "profit_days": 70,
+          "active_days": 181,
+          "exploratory_block_bootstrap_95": [
+            0.9020024437805426,
+            1.043792763221361
+          ]
+        },
+        "deduplicated_equal_ticket": {
+          "stake": 1498300.0,
+          "return": 1455964.816031097,
+          "roi": 0.9717445211446953,
+          "net": -42335.183968902835,
+          "max_drawdown": 96911.02003887139,
+          "max_drawdown_per_10000_staked": 646.8065143086925,
+          "daily_net_sd": 4160.313272542083,
+          "loss_days": 111,
+          "profit_days": 70,
+          "active_days": 181,
+          "exploratory_block_bootstrap_95": [
+            0.9027327388696659,
+            1.0455413436091041
+          ]
+        }
+      }
+    },
+    "2025 H2 validation": {
+      "days": 184,
+      "races": 11059,
+      "model_metrics": {
+        "cross_logit_trio": {
+          "tickets": 3044,
+          "stake_yen": 304400,
+          "return_yen": 318010,
+          "hits": 204,
+          "roi": 1.0447109067017082
+        },
+        "cross_logit_wide": {
+          "tickets": 12088,
+          "stake_yen": 1208800,
+          "return_yen": 1181870,
+          "hits": 1714,
+          "roi": 0.9777217074784911
+        },
+        "rulsif_trio": {
+          "tickets": 63,
+          "stake_yen": 6300,
+          "return_yen": 10400,
+          "hits": 10,
+          "roi": 1.6507936507936507
+        }
+      },
+      "overlap_trio": {
+        "cross_only": {
+          "tickets": 2999,
+          "stake_yen": 299900,
+          "return_yen": 310650,
+          "hits": 197,
+          "roi": 1.0358452817605868
+        },
+        "shared": {
+          "tickets": 45,
+          "stake_yen": 4500,
+          "return_yen": 7360,
+          "hits": 7,
+          "roi": 1.6355555555555557
+        },
+        "rulsif_only": {
+          "tickets": 18,
+          "stake_yen": 1800,
+          "return_yen": 3040,
+          "hits": 3,
+          "roi": 1.6888888888888889
+        }
+      },
+      "daily_correlations": {
+        "cross_logit_trio__cross_logit_wide": {
+          "observations": 184,
+          "joint_active": 184,
+          "correlation_all": 0.014771059973486588,
+          "correlation_joint_active": 0.014771059973486588,
+          "joint_loss": 75,
+          "joint_profit": 22,
+          "opposite_sign": 87
+        },
+        "cross_logit_trio__rulsif_trio": {
+          "observations": 184,
+          "joint_active": 53,
+          "correlation_all": 0.05684442552547041,
+          "correlation_joint_active": 0.05986813951936601,
+          "joint_loss": 25,
+          "joint_profit": 4,
+          "opposite_sign": 24
+        },
+        "cross_logit_wide__rulsif_trio": {
+          "observations": 184,
+          "joint_active": 53,
+          "correlation_all": -0.02178776630803589,
+          "correlation_joint_active": 0.0037761437278875046,
+          "joint_loss": 31,
+          "joint_profit": 2,
+          "opposite_sign": 20
+        }
+      },
+      "race_correlations": {
+        "cross_logit_trio__cross_logit_wide": {
+          "observations": 11059,
+          "joint_active": 1612,
+          "correlation_all": 0.05317222902820949,
+          "correlation_joint_active": 0.1530669756653638,
+          "joint_loss": 1183,
+          "joint_profit": 89,
+          "opposite_sign": 339
+        },
+        "cross_logit_trio__rulsif_trio": {
+          "observations": 11059,
+          "joint_active": 53,
+          "correlation_all": 0.056836223702962645,
+          "correlation_joint_active": 0.5557123655608874,
+          "joint_loss": 42,
+          "joint_profit": 7,
+          "opposite_sign": 4
+        },
+        "cross_logit_wide__rulsif_trio": {
+          "observations": 11059,
+          "joint_active": 52,
+          "correlation_all": 0.03313808162237282,
+          "correlation_joint_active": 0.5150216399246206,
+          "joint_loss": 36,
+          "joint_profit": 7,
+          "opposite_sign": 9
+        }
+      },
+      "portfolios": {
+        "equal_per_ticket": {
+          "stake": 1519500.0,
+          "return": 1510280.0,
+          "roi": 0.993932214544258,
+          "net": -9220.0,
+          "max_drawdown": 101990.0,
+          "max_drawdown_per_10000_staked": 671.2076340901613,
+          "daily_net_sd": 4525.464543669671,
+          "loss_days": 109,
+          "profit_days": 75,
+          "active_days": 184,
+          "exploratory_block_bootstrap_95": [
+            0.9067617938264414,
+            1.0861755765036119
+          ]
+        },
+        "equal_model_reference": {
+          "stake": 1442575.1002848293,
+          "return": 1724343.0790036884,
+          "roi": 1.1953229184832217,
+          "net": 281767.9787188588,
+          "max_drawdown": 82126.91450605931,
+          "max_drawdown_per_10000_staked": 569.3077226263213,
+          "daily_net_sd": 16060.877444522639,
+          "loss_days": 118,
+          "profit_days": 66,
+          "active_days": 184,
+          "exploratory_block_bootstrap_95": [
+            0.9116897781117915,
+            1.5318449025089655
+          ]
+        },
+        "without_sparse_model": {
+          "stake": 1520914.7112094988,
+          "return": 1507526.8021734755,
+          "roi": 0.991197462331483,
+          "net": -13387.909036023339,
+          "max_drawdown": 103957.31468437641,
+          "max_drawdown_per_10000_staked": 683.5183716627012,
+          "daily_net_sd": 4538.574215417191,
+          "loss_days": 109,
+          "profit_days": 75,
+          "active_days": 184,
+          "exploratory_block_bootstrap_95": [
+            0.905153966384618,
+            1.0814224771728953
+          ]
+        },
+        "deduplicated_equal_ticket": {
+          "stake": 1521295.1544802627,
+          "return": 1509164.9594531197,
+          "roi": 0.992026402640264,
+          "net": -12130.195027142952,
+          "max_drawdown": 104100.77139601902,
+          "max_drawdown_per_10000_staked": 684.2904290429042,
+          "daily_net_sd": 4527.953739999765,
+          "loss_days": 109,
+          "profit_days": 75,
+          "active_days": 184,
+          "exploratory_block_bootstrap_95": [
+            0.9054765561931347,
+            1.081584920082216
+          ]
+        }
+      }
+    },
+    "2026 H1 evaluation": {
+      "days": 181,
+      "races": 10450,
+      "model_metrics": {
+        "cross_logit_trio": {
+          "tickets": 3043,
+          "stake_yen": 304300,
+          "return_yen": 355740,
+          "hits": 261,
+          "roi": 1.1690437068682222
+        },
+        "cross_logit_wide": {
+          "tickets": 11440,
+          "stake_yen": 1144000,
+          "return_yen": 1221230,
+          "hits": 1639,
+          "roi": 1.0675087412587412
+        },
+        "rulsif_trio": {
+          "tickets": 44,
+          "stake_yen": 4400,
+          "return_yen": 6400,
+          "hits": 6,
+          "roi": 1.4545454545454546
+        }
+      },
+      "overlap_trio": {
+        "cross_only": {
+          "tickets": 3008,
+          "stake_yen": 300800,
+          "return_yen": 349340,
+          "hits": 255,
+          "roi": 1.1613696808510638
+        },
+        "shared": {
+          "tickets": 35,
+          "stake_yen": 3500,
+          "return_yen": 6400,
+          "hits": 6,
+          "roi": 1.8285714285714285
+        },
+        "rulsif_only": {
+          "tickets": 9,
+          "stake_yen": 900,
+          "return_yen": 0,
+          "hits": 0,
+          "roi": 0.0
+        }
+      },
+      "daily_correlations": {
+        "cross_logit_trio__cross_logit_wide": {
+          "observations": 181,
+          "joint_active": 181,
+          "correlation_all": 0.25609076563046923,
+          "correlation_joint_active": 0.25609076563046923,
+          "joint_loss": 65,
+          "joint_profit": 40,
+          "opposite_sign": 76
+        },
+        "cross_logit_trio__rulsif_trio": {
+          "observations": 181,
+          "joint_active": 35,
+          "correlation_all": 0.17159960470749475,
+          "correlation_joint_active": 0.27571136865287077,
+          "joint_loss": 17,
+          "joint_profit": 5,
+          "opposite_sign": 13
+        },
+        "cross_logit_wide__rulsif_trio": {
+          "observations": 181,
+          "joint_active": 35,
+          "correlation_all": 0.10433692106518848,
+          "correlation_joint_active": 0.30418762466785815,
+          "joint_loss": 15,
+          "joint_profit": 3,
+          "opposite_sign": 17
+        }
+      },
+      "race_correlations": {
+        "cross_logit_trio__cross_logit_wide": {
+          "observations": 10450,
+          "joint_active": 1686,
+          "correlation_all": 0.09539065198825061,
+          "correlation_joint_active": 0.22743190426421456,
+          "joint_loss": 1207,
+          "joint_profit": 132,
+          "opposite_sign": 343
+        },
+        "cross_logit_trio__rulsif_trio": {
+          "observations": 10450,
+          "joint_active": 37,
+          "correlation_all": 0.0807798542556753,
+          "correlation_joint_active": 0.9808160005695653,
+          "joint_loss": 31,
+          "joint_profit": 6,
+          "opposite_sign": 0
+        },
+        "cross_logit_wide__rulsif_trio": {
+          "observations": 10450,
+          "joint_active": 29,
+          "correlation_all": 0.031082243416599518,
+          "correlation_joint_active": 0.4680534721504215,
+          "joint_loss": 15,
+          "joint_profit": 4,
+          "opposite_sign": 9
+        }
+      },
+      "portfolios": {
+        "equal_per_ticket": {
+          "stake": 1452700.0,
+          "return": 1583370.0,
+          "roi": 1.0899497487437186,
+          "net": 130670.0,
+          "max_drawdown": 35170.0,
+          "max_drawdown_per_10000_staked": 242.10091553658705,
+          "daily_net_sd": 4867.464326318192,
+          "loss_days": 100,
+          "profit_days": 81,
+          "active_days": 181,
+          "exploratory_block_bootstrap_95": [
+            1.0000188922294333,
+            1.1844019818149865
+          ]
+        },
+        "equal_model_reference": {
+          "stake": 1290614.8863410056,
+          "return": 1543065.7134585148,
+          "roi": 1.1956050792450001,
+          "net": 252450.82711750938,
+          "max_drawdown": 92259.81634214612,
+          "max_drawdown_per_10000_staked": 714.8516363677622,
+          "daily_net_sd": 12746.532972055227,
+          "loss_days": 107,
+          "profit_days": 74,
+          "active_days": 181,
+          "exploratory_block_bootstrap_95": [
+            0.94835197786815,
+            1.4638915842442346
+          ]
+        },
+        "without_sparse_model": {
+          "stake": 1455683.8330985443,
+          "return": 1585009.8282685983,
+          "roi": 1.088842090727059,
+          "net": 129325.99517005432,
+          "max_drawdown": 36414.710538673084,
+          "max_drawdown_per_10000_staked": 250.15535455361442,
+          "daily_net_sd": 4862.246091304539,
+          "loss_days": 101,
+          "profit_days": 80,
+          "active_days": 181,
+          "exploratory_block_bootstrap_95": [
+            0.999967373511002,
+            1.1819888098013833
+          ]
+        },
+        "deduplicated_equal_ticket": {
+          "stake": 1455221.7411701628,
+          "return": 1583522.6533074188,
+          "roi": 1.0881658846260005,
+          "net": 128300.91213725624,
+          "max_drawdown": 36681.79009449769,
+          "max_drawdown_per_10000_staked": 252.07010764559757,
+          "daily_net_sd": 4858.892055071591,
+          "loss_days": 101,
+          "profit_days": 80,
+          "active_days": 181,
+          "exploratory_block_bootstrap_95": [
+            0.999157740763736,
+            1.181396921252359
+          ]
+        }
+      }
+    },
+    "2026 Jul-Sep evaluation": {
+      "days": 92,
+      "races": 4761,
+      "model_metrics": {
+        "cross_logit_trio": {
+          "tickets": 1466,
+          "stake_yen": 146600,
+          "return_yen": 145650,
+          "hits": 108,
+          "roi": 0.9935197817189632
+        },
+        "cross_logit_wide": {
+          "tickets": 5139,
+          "stake_yen": 513900,
+          "return_yen": 567970,
+          "hits": 806,
+          "roi": 1.1052150223778945
+        },
+        "rulsif_trio": {
+          "tickets": 7,
+          "stake_yen": 700,
+          "return_yen": 1490,
+          "hits": 2,
+          "roi": 2.1285714285714286
+        }
+      },
+      "overlap_trio": {
+        "cross_only": {
+          "tickets": 1462,
+          "stake_yen": 146200,
+          "return_yen": 144160,
+          "hits": 106,
+          "roi": 0.986046511627907
+        },
+        "shared": {
+          "tickets": 4,
+          "stake_yen": 400,
+          "return_yen": 1490,
+          "hits": 2,
+          "roi": 3.725
+        },
+        "rulsif_only": {
+          "tickets": 3,
+          "stake_yen": 300,
+          "return_yen": 0,
+          "hits": 0,
+          "roi": 0.0
+        }
+      },
+      "daily_correlations": {
+        "cross_logit_trio__cross_logit_wide": {
+          "observations": 92,
+          "joint_active": 92,
+          "correlation_all": 0.22669606005140072,
+          "correlation_joint_active": 0.22669606005140072,
+          "joint_loss": 33,
+          "joint_profit": 24,
+          "opposite_sign": 35
+        },
+        "cross_logit_trio__rulsif_trio": {
+          "observations": 92,
+          "joint_active": 7,
+          "correlation_all": 0.04250317705740136,
+          "correlation_joint_active": 0.31837153289341213,
+          "joint_loss": 3,
+          "joint_profit": 1,
+          "opposite_sign": 3
+        },
+        "cross_logit_wide__rulsif_trio": {
+          "observations": 92,
+          "joint_active": 7,
+          "correlation_all": 0.3600683135340036,
+          "correlation_joint_active": 0.5805192729151574,
+          "joint_loss": 3,
+          "joint_profit": 1,
+          "opposite_sign": 3
+        }
+      },
+      "race_correlations": {
+        "cross_logit_trio__cross_logit_wide": {
+          "observations": 4761,
+          "joint_active": 808,
+          "correlation_all": 0.12280989815678461,
+          "correlation_joint_active": 0.22372448137177986,
+          "joint_loss": 585,
+          "joint_profit": 60,
+          "opposite_sign": 161
+        },
+        "cross_logit_trio__rulsif_trio": {
+          "observations": 4761,
+          "joint_active": 4,
+          "correlation_all": 0.05009964943397968,
+          "correlation_joint_active": 0.9999999999999999,
+          "joint_loss": 2,
+          "joint_profit": 2,
+          "opposite_sign": 0
+        },
+        "cross_logit_wide__rulsif_trio": {
+          "observations": 4761,
+          "joint_active": 5,
+          "correlation_all": 0.014255555307757727,
+          "correlation_joint_active": 0.4268551618365101,
+          "joint_loss": 1,
+          "joint_profit": 2,
+          "opposite_sign": 2
+        }
+      },
+      "portfolios": {
+        "equal_per_ticket": {
+          "stake": 661200.0,
+          "return": 715110.0,
+          "roi": 1.0815335753176043,
+          "net": 53910.0,
+          "max_drawdown": 18880.0,
+          "max_drawdown_per_10000_staked": 285.5414398064126,
+          "daily_net_sd": 4618.358465144394,
+          "loss_days": 46,
+          "profit_days": 46,
+          "active_days": 92,
+          "exploratory_block_bootstrap_95": [
+            0.9898069673297332,
+            1.185950381244294
+          ]
+        },
+        "equal_model_reference": {
+          "stake": 512995.88087497966,
+          "return": 585738.2861526196,
+          "roi": 1.1417991995443872,
+          "net": 72742.40527764008,
+          "max_drawdown": 45051.342778330356,
+          "max_drawdown_per_10000_staked": 878.2008678410743,
+          "daily_net_sd": 8007.472811834359,
+          "loss_days": 54,
+          "profit_days": 38,
+          "active_days": 92,
+          "exploratory_block_bootstrap_95": [
+            0.8776686326943213,
+            1.5203085339925724
+          ]
+        },
+        "without_sparse_model": {
+          "stake": 663867.4112832897,
+          "return": 717258.2317032268,
+          "roi": 1.0804239212717641,
+          "net": 53390.82041993693,
+          "max_drawdown": 18775.23579526397,
+          "max_drawdown_per_10000_staked": 282.81604844814535,
+          "daily_net_sd": 4609.638138074354,
+          "loss_days": 47,
+          "profit_days": 45,
+          "active_days": 92,
+          "exploratory_block_bootstrap_95": [
+            0.9901488862643845,
+            1.1836772932105686
+          ]
+        },
+        "deduplicated_equal_ticket": {
+          "stake": 663545.7677099389,
+          "return": 716585.2462971649,
+          "roi": 1.0799334140435835,
+          "net": 53039.47858722604,
+          "max_drawdown": 18858.034984250386,
+          "max_drawdown_per_10000_staked": 284.2009685230025,
+          "daily_net_sd": 4605.400438199084,
+          "loss_days": 47,
+          "profit_days": 45,
+          "active_days": 92,
+          "exploratory_block_bootstrap_95": [
+            0.9894678118640494,
+            1.1829154718252683
+          ]
+        }
+      }
+    },
+    "2026 Oct sparse evaluation": {
+      "days": 7,
+      "races": 145,
+      "model_metrics": {
+        "cross_logit_trio": {
+          "tickets": 44,
+          "stake_yen": 4400,
+          "return_yen": 5700,
+          "hits": 3,
+          "roi": 1.2954545454545454
+        },
+        "cross_logit_wide": {
+          "tickets": 170,
+          "stake_yen": 17000,
+          "return_yen": 8530,
+          "hits": 18,
+          "roi": 0.5017647058823529
+        },
+        "rulsif_trio": {
+          "tickets": 1,
+          "stake_yen": 100,
+          "return_yen": 0,
+          "hits": 0,
+          "roi": 0.0
+        }
+      },
+      "overlap_trio": {
+        "cross_only": {
+          "tickets": 43,
+          "stake_yen": 4300,
+          "return_yen": 5700,
+          "hits": 3,
+          "roi": 1.3255813953488371
+        },
+        "shared": {
+          "tickets": 1,
+          "stake_yen": 100,
+          "return_yen": 0,
+          "hits": 0,
+          "roi": 0.0
+        },
+        "rulsif_only": {
+          "tickets": 0,
+          "stake_yen": 0,
+          "return_yen": 0,
+          "hits": 0,
+          "roi": null
+        }
+      },
+      "daily_correlations": {
+        "cross_logit_trio__cross_logit_wide": {
+          "observations": 7,
+          "joint_active": 7,
+          "correlation_all": 0.03130187556705948,
+          "correlation_joint_active": 0.03130187556705948,
+          "joint_loss": 4,
+          "joint_profit": 0,
+          "opposite_sign": 3
+        },
+        "cross_logit_trio__rulsif_trio": {
+          "observations": 7,
+          "joint_active": 1,
+          "correlation_all": 0.3622003565481716,
+          "correlation_joint_active": null,
+          "joint_loss": 1,
+          "joint_profit": 0,
+          "opposite_sign": 0
+        },
+        "cross_logit_wide__rulsif_trio": {
+          "observations": 7,
+          "joint_active": 1,
+          "correlation_all": 0.9186179657813952,
+          "correlation_joint_active": null,
+          "joint_loss": 1,
+          "joint_profit": 0,
+          "opposite_sign": 0
+        }
+      },
+      "race_correlations": {
+        "cross_logit_trio__cross_logit_wide": {
+          "observations": 145,
+          "joint_active": 25,
+          "correlation_all": 0.08143715744484385,
+          "correlation_joint_active": 0.12067023861017732,
+          "joint_loss": 13,
+          "joint_profit": 2,
+          "opposite_sign": 10
+        },
+        "cross_logit_trio__rulsif_trio": {
+          "observations": 145,
+          "joint_active": 1,
+          "correlation_all": 0.031072261023250336,
+          "correlation_joint_active": null,
+          "joint_loss": 1,
+          "joint_profit": 0,
+          "opposite_sign": 0
+        },
+        "cross_logit_wide__rulsif_trio": {
+          "observations": 145,
+          "joint_active": 0,
+          "correlation_all": -0.019046787267278258,
+          "correlation_joint_active": null,
+          "joint_loss": 0,
+          "joint_profit": 0,
+          "opposite_sign": 0
+        }
+      },
+      "portfolios": {
+        "equal_per_ticket": {
+          "stake": 21500.0,
+          "return": 14230.0,
+          "roi": 0.661860465116279,
+          "net": -7270.0,
+          "max_drawdown": 7270.0,
+          "max_drawdown_per_10000_staked": 3381.3953488372094,
+          "daily_net_sd": 2019.0480682838675,
+          "loss_days": 6,
+          "profit_days": 1,
+          "active_days": 7,
+          "exploratory_block_bootstrap_95": null
+        },
+        "equal_model_reference": {
+          "stake": 21242.66101083689,
+          "return": 13398.646231932822,
+          "roi": 0.6307423643910495,
+          "net": -7844.014778904071,
+          "max_drawdown": 9687.424256818273,
+          "max_drawdown_per_10000_staked": 4560.362871617758,
+          "daily_net_sd": 3669.3435512675433,
+          "loss_days": 5,
+          "profit_days": 2,
+          "active_days": 7,
+          "exploratory_block_bootstrap_95": null
+        },
+        "without_sparse_model": {
+          "stake": 21509.103105923394,
+          "return": 14302.548467163078,
+          "roi": 0.6649532710280374,
+          "net": -7206.5546387603135,
+          "max_drawdown": 7206.5546387603135,
+          "max_drawdown_per_10000_staked": 3350.467289719626,
+          "daily_net_sd": 1995.0693133260183,
+          "loss_days": 6,
+          "profit_days": 1,
+          "active_days": 7,
+          "exploratory_block_bootstrap_95": null
+        },
+        "deduplicated_equal_ticket": {
+          "stake": 21488.921654044636,
+          "return": 14289.1287447222,
+          "roi": 0.6649532710280373,
+          "net": -7199.792909322432,
+          "max_drawdown": 7199.792909322432,
+          "max_drawdown_per_10000_staked": 3350.4672897196265,
+          "daily_net_sd": 1993.1973898365356,
+          "loss_days": 6,
+          "profit_days": 1,
+          "active_days": 7,
+          "exploratory_block_bootstrap_95": null
+        }
+      }
+    },
+    "pooled_2025_to_2026_sep": {
+      "days": 638,
+      "races": 37083,
+      "model_metrics": {
+        "cross_logit_trio": {
+          "tickets": 10442,
+          "stake_yen": 1044200,
+          "return_yen": 1117160,
+          "hits": 794,
+          "roi": 1.0698716720934687
+        },
+        "cross_logit_wide": {
+          "tickets": 40685,
+          "stake_yen": 4068500,
+          "return_yen": 4120210,
+          "hits": 5743,
+          "roi": 1.0127098439228217
+        },
+        "rulsif_trio": {
+          "tickets": 190,
+          "stake_yen": 19000,
+          "return_yen": 27750,
+          "hits": 26,
+          "roi": 1.4605263157894737
+        }
+      },
+      "overlap_trio": {
+        "cross_only": {
+          "tickets": 10296,
+          "stake_yen": 1029600,
+          "return_yen": 1095490,
+          "hits": 774,
+          "roi": 1.0639957264957265
+        },
+        "shared": {
+          "tickets": 146,
+          "stake_yen": 14600,
+          "return_yen": 21670,
+          "hits": 20,
+          "roi": 1.4842465753424658
+        },
+        "rulsif_only": {
+          "tickets": 44,
+          "stake_yen": 4400,
+          "return_yen": 6080,
+          "hits": 6,
+          "roi": 1.3818181818181818
+        }
+      },
+      "daily_correlations": {
+        "cross_logit_trio__cross_logit_wide": {
+          "observations": 638,
+          "joint_active": 638,
+          "correlation_all": 0.1377418759382604,
+          "correlation_joint_active": 0.1377418759382604,
+          "joint_loss": 250,
+          "joint_profit": 111,
+          "opposite_sign": 276
+        },
+        "cross_logit_trio__rulsif_trio": {
+          "observations": 638,
+          "joint_active": 158,
+          "correlation_all": 0.07495976996244391,
+          "correlation_joint_active": 0.11302032693791501,
+          "joint_loss": 81,
+          "joint_profit": 14,
+          "opposite_sign": 62
+        },
+        "cross_logit_wide__rulsif_trio": {
+          "observations": 638,
+          "joint_active": 158,
+          "correlation_all": 0.06754880885440465,
+          "correlation_joint_active": 0.1387781678974477,
+          "joint_loss": 82,
+          "joint_profit": 9,
+          "opposite_sign": 67
+        }
+      },
+      "race_correlations": {
+        "cross_logit_trio__cross_logit_wide": {
+          "observations": 37083,
+          "joint_active": 5663,
+          "correlation_all": 0.08196313260874633,
+          "correlation_joint_active": 0.20247410195700352,
+          "joint_loss": 4125,
+          "joint_profit": 381,
+          "opposite_sign": 1149
+        },
+        "cross_logit_trio__rulsif_trio": {
+          "observations": 37083,
+          "joint_active": 157,
+          "correlation_all": 0.0691960165384392,
+          "correlation_joint_active": 0.785558810878844,
+          "joint_loss": 132,
+          "joint_profit": 20,
+          "opposite_sign": 5
+        },
+        "cross_logit_wide__rulsif_trio": {
+          "observations": 37083,
+          "joint_active": 152,
+          "correlation_all": 0.025354408310248495,
+          "correlation_joint_active": 0.3773883260500792,
+          "joint_loss": 98,
+          "joint_profit": 17,
+          "opposite_sign": 36
+        }
+      },
+      "portfolios": {
+        "equal_per_ticket": {
+          "stake": 5131700.0,
+          "return": 5265120.0,
+          "roi": 1.0259991815577685,
+          "net": 133420.0,
+          "max_drawdown": 101990.0,
+          "max_drawdown_per_10000_staked": 198.74505524485065,
+          "daily_net_sd": 4558.920929848898,
+          "loss_days": 363,
+          "profit_days": 275,
+          "active_days": 638,
+          "exploratory_block_bootstrap_95": [
+            0.983316816538784,
+            1.0733088920452543
+          ]
+        },
+        "equal_model_reference": {
+          "stake": 4744485.867500814,
+          "return": 5467109.489024747,
+          "roi": 1.152308098644328,
+          "net": 722623.6215239319,
+          "max_drawdown": 138763.10413140012,
+          "max_drawdown_per_10000_staked": 292.4723732067821,
+          "daily_net_sd": 14612.572355882014,
+          "loss_days": 407,
+          "profit_days": 231,
+          "active_days": 638,
+          "exploratory_block_bootstrap_95": [
+            1.003667888769817,
+            1.3184468076063156
+          ]
+        },
+        "without_sparse_model": {
+          "stake": 5138765.955591332,
+          "return": 5264071.5576574765,
+          "roi": 1.024384376161324,
+          "net": 125305.60206614336,
+          "max_drawdown": 103957.31468437647,
+          "max_drawdown_per_10000_staked": 202.30015451718273,
+          "daily_net_sd": 4558.555533189444,
+          "loss_days": 368,
+          "profit_days": 270,
+          "active_days": 638,
+          "exploratory_block_bootstrap_95": [
+            0.9817191181368411,
+            1.0712695654614406
+          ]
+        },
+        "deduplicated_equal_ticket": {
+          "stake": 5138362.663360365,
+          "return": 5265237.6750888005,
+          "roi": 1.0246917199194856,
+          "net": 126875.01172843648,
+          "max_drawdown": 104100.77139601903,
+          "max_drawdown_per_10000_staked": 202.5952199487991,
+          "daily_net_sd": 4554.9083373930425,
+          "loss_days": 368,
+          "profit_days": 270,
+          "active_days": 638,
+          "exploratory_block_bootstrap_95": [
+            0.9821608542261058,
+            1.071410025564436
+          ]
+        }
+      }
+    }
+  }
+}
