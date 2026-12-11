@@ -9,7 +9,7 @@ from market_formulas import period,PERIODS
 from three_pillars_inference import score,CONFIG
 
 IDS=[s["id"] for s in CONFIG["models"]]
-PS=PERIODS[3:7]
+PS=list(PERIODS[3:7])
 OCT=PERIODS[7]
 OUT=Path("allocation-results")
 # arrays: selected tickets, payout yen, winning tickets
