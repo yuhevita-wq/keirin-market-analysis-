@@ -52,11 +52,10 @@ jobs:
         env:
           APP_URL: https://keirin-market-analysis-yuhevita-4600.vercel.app
         run: |
-          curl --fail --silent --show-error --retry 25 --retry-all-errors --retry-delay 5 "$APP_URL/" >/dev/null
+          curl --fail --silent --show-error --retry 25 --retry-all-errors --retry-delay 5 "$APP_URL/" | grep -F "三本柱の検証状況" >/dev/null
           for archive in "$RUNNER_TEMP/market-archive/"*.json.gz; do
             month=$(basename "$archive" .json.gz)
             token=$(curl --fail --silent --show-error -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=keirin-market-analysis-archive" | python -c 'import sys,json; print(json.load(sys.stdin)["value"])')
             echo "::add-mask::$token"
-            curl --fail-with-body --silent --show-error --retry 3 --retry-delay 2 -H "Authorization: Bearer $token" -H 'Content-Type: application/gzip' --data-binary "@$archive" "$APP_URL/api/archive-import?month=$month"
-            printf '\n'
+            curl --fail-with-body --silent --show-error --retry 3 --retry-delay 2 -H "Authorization: Bearer $token" -H 'Content-Type: application/gzip' --data-binary "@$archive" "$APP_URL/api/archive-import?month=$month" | python -c 'import sys,json; d=json.load(sys.stdin); assert d["month"] == sys.argv[1] and d["count"] > 0; print(json.dumps(d))' "$month"
           done
