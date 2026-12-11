@@ -1,0 +1,76 @@
+name: Finalize verified 2023 repair without recollection
+on:
+  push:
+    branches: [research/complete-race-data-inventory-20261211]
+    paths:
+      - '.github/workflows/complete-inventory-repair-finalize.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+  actions: read
+jobs:
+  finalize:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - name: Wait for existing collection jobs, not a second collection
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN: '48742662543'
+        run: |
+          for attempt in $(seq 1 650); do
+            status=$(gh api "repos/$REPO/actions/runs/$RUN" --jq .status)
+            if [ "$status" = completed ]; then
+              gh api "repos/$REPO/actions/runs/$RUN/jobs?per_page=100" > /tmp/repair-jobs.json
+              python - <<'PY'
+          import json
+          jobs=json.load(open('/tmp/repair-jobs.json'))['jobs']
+          collect=[j for j in jobs if j['name'].startswith('repair (')]
+          assert len(collect)==4 and all(j['conclusion']=='success' for j in collect), [(j['name'],j['conclusion']) for j in jobs]
+          PY
+              exit 0
+            fi
+            sleep 30
+          done
+          exit 1
+      - uses: actions/checkout@v4
+        with:
+          ref: research/complete-race-data-inventory-20261211
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /pyproject.toml
+            /README.md
+            /src/
+            /research/complete_inventory_repair/
+            /research/complete_inventory_bias/
+            /research/complete_race_inventory/
+            /odds_market/
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -e '.[scrape]'
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: '48742662543'
+          pattern: red-repair-*
+          merge-multiple: true
+          path: repair-output
+      - name: Merge only once, validate and publish
+        env:
+          KEIRIN_SEVEN_BET_PRIVATE_KEY_PEM: ${{ secrets.KEIRIN_SEVEN_BET_PRIVATE_KEY_PEM }}
+        run: |
+          if test -f research/complete_race_inventory/repair-2023/report.json; then
+            echo 'Already published; no duplicate additions'
+            exit 0
+          fi
+          python -u research/complete_inventory_repair/merge.py
+          rm research/complete_race_inventory/dataset/manifest.json
+          python research/complete_race_inventory/publish.py
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add research/complete_race_inventory/dataset/ research/complete_race_inventory/repair-2023/
+          git commit -m 'Append verified red-cell repairs and regenerate manifest [skip ci]'
+          git push origin HEAD:refs/heads/research/complete-race-data-inventory-20261211
