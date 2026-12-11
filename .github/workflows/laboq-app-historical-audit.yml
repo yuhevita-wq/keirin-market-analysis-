@@ -1,0 +1,88 @@
+name: LabOQ canonical historical API audit
+on:
+  push:
+    branches: [audit/laboq-three-pillars-app]
+    paths: ['.github/workflows/laboq-app-historical-audit.yml']
+permissions:
+  contents: read
+jobs:
+  historic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: e514bddd469ba9c2050faeec89b4e094e088890e
+          path: canonical
+          persist-credentials: false
+          sparse-checkout: |
+            keirin_data.py
+            vault_public_cert.pem
+            dataset/manifest.json
+            dataset/2026-09.jsonl.gz.p7m
+          sparse-checkout-cone-mode: false
+      - uses: actions/checkout@v4
+        with:
+          repository: yuhevita-wq/G3
+          ref: 4dbd1485f2b56fb61391ed32589d65692dcaa972
+          path: app
+          persist-credentials: false
+          sparse-checkout: |
+            laboq/package.json
+            laboq/lib
+            laboq/app/globals.css
+            laboq/public/favicon.svg
+            laboq/three-pillars
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install app dependencies
+        working-directory: app/laboq/three-pillars
+        run: |
+          npm install --no-audit --no-fund
+          python -m pip install -r requirements.txt
+      - name: Verify past race and independent daily totals with canonical inputs
+        working-directory: app/laboq/three-pillars
+        env:
+          LABOQ_KEIRIN_DATA_DIR: "${{ github.workspace }}/canonical"
+          KEIRIN_SEVEN_BET_PRIVATE_KEY_PEM: "${{ secrets.KEIRIN_SEVEN_BET_PRIVATE_KEY_PEM }}"
+        run: |
+          test -n "$KEIRIN_SEVEN_BET_PRIVATE_KEY_PEM"
+          npm start >"$RUNNER_TEMP/laboq-audit.log" 2>&1 &
+          trap 'cat "$RUNNER_TEMP/laboq-audit.log"; kill "$!" 2>/dev/null || true' EXIT
+          curl --fail --silent --show-error --retry 15 --retry-connrefused --retry-delay 1 http://127.0.0.1:8080/ >/dev/null
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          const query = 'phase=final&day=2026-09-05';
+          async function get(path) {
+            const response = await fetch('http://127.0.0.1:8080/api/' + path);
+            const answer = await response.json();
+            if (!response.ok) throw new Error(answer.error);
+            return answer;
+          }
+          const list = await get('day?' + query);
+          assert(list.races.length > 0);
+          const details = await Promise.all(list.races.map(({id}) => get('race?' + query + '&id=' + id)));
+          const ledger = await get('ledger?' + query);
+          assert.equal(ledger.totals.length, 3);
+          assert.equal(ledger.unavailable, 0);
+          for (const race of details) {
+            assert.equal(race.score.model_version, 'three-pillars-v1');
+            assert.equal(race.score.pillars.every((pillar) => pillar.price_phase === 'final'), true);
+            assert.equal(race.card.lines.flat().length, race.card.entries.length);
+            assert.equal(Object.hasOwn(race, 'final_odds'), false);
+            assert.equal(Object.hasOwn(race, 'labels'), false);
+          }
+          for (const total of ledger.totals) {
+            const balances = details.map((race) => race.raceBalance.find((pillar) => pillar.id === total.id));
+            assert.equal(total.scoredRaces, details.length);
+            assert.equal(total.settledStake, balances.reduce((sum, row) => sum + row.stake, 0));
+            assert.equal(total.paid, balances.reduce((sum, row) => sum + row.paid, 0));
+          }
+          console.log(JSON.stringify({ historical_races: details.length, scored: ledger.totals.map(({ scoredRaces }) => scoredRaces),
+            finish_order_available: details.filter(({finishes}) => finishes?.length).length }));
+          JS
