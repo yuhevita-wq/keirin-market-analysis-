@@ -75,7 +75,7 @@ def features(n,g,m,ix,o):
 def aggregate(m,parts):
     store=C.defaultdict(lambda:np.zeros(5))
     for n,g in batches(parts):
-        o,p,w,pay=market(g,m);x=features(n,g,m,ix_for(n,m),o);code=enc(x);u,inv=np.unique(code,return_inverse=True);j=inv.reshape(code.shape)[np.arange(len(w)),w]
+        o,p,w,pay=market(g,m);x=features(n,g,m,ix_for(n,m),o);code=enc(x);u,inv=np.unique(code.ravel(),return_inverse=True);j=inv.reshape(code.shape)[np.arange(len(w)),w]
         a=np.stack([np.bincount(inv,minlength=len(u)),np.bincount(inv,weights=p.ravel(),minlength=len(u)),np.bincount(j,minlength=len(u)),np.bincount(j,weights=pay,minlength=len(u)),np.bincount(j,weights=pay**2,minlength=len(u))],axis=1)
         for k,v in zip(u,a):store[int(k)]+=v
     return store
@@ -162,9 +162,11 @@ def prim(t0,t1):
             if v[1]<35:break
             good=[]
             for j in range(len(BASE)):
+                vals=x[mask,j];av=a[mask]
+                sums=np.stack([np.bincount(vals,weights=av[:,k],minlength=BASE[j]) for k in range(a.shape[1])],axis=1)
                 for c in sorted(bounds[j]):
-                    cut=mask&(x[:,j]==c);z=v-a[cut].sum(0)
-                    if not cut.any() or z[1]<max(35,.80*v[1]) or z[1]>=v[1]-1e-9:continue
+                    z=v-sums[c]
+                    if sums[c,0]<=0 or z[1]<max(35,.80*v[1]) or z[1]>=v[1]-1e-9:continue
                     gain=ratio(z)-ratio(v)
                     if gain>1e-7:good.append((gain,j,c,z))
             if not good:break
@@ -297,7 +299,10 @@ def pair_codes(n,g,p,ix):
     r=g["sr"];role=g["role"];line=g["line"]
     a=np.minimum(role[:,ii],role[:,jj]);b=np.maximum(role[:,ii],role[:,jj])
     low=np.minimum(q[:,ii],q[:,jj]);high=np.maximum(q[:,ii],q[:,jj])
-    code=((((((n-5)*2+(line[:,ii]==line[:,jj]))*4+a)*4+b)*5+np.minimum(4,(low*5).astype(int)))*5+np.minimum(4,(high*5).astype(int)))*3+((r[:,ii]<=2).astype(int)+(r[:,jj]<=2)))
+    code=(n-5)*2+(line[:,ii]==line[:,jj]).astype(int)
+    code=(code*4+a)*4+b
+    code=(code*5+np.minimum(4,(low*5).astype(int)))*5+np.minimum(4,(high*5).astype(int))
+    code=code*3+(r[:,ii]<=2).astype(int)+(r[:,jj]<=2).astype(int)
     return code.astype(int),q[:,ii],q[:,jj],qij,ii,jj
 def copula(m):
     def train(parts):
