@@ -1,4 +1,4 @@
-"""Locked KLIEP trio extension, 2026-07-01..10-31. No holdout fit or rule changes.
+"""KLIEP trio extension, 2026-07-01..10-31. Same model and score gate, no ticket cap.
 Encrypted data stays in the ephemeral runner. Artifacts contain aggregates only.
 """
 import os,sys,json,csv,gzip,hashlib,itertools,math,subprocess,tempfile
@@ -16,6 +16,8 @@ ARCH=ROOT/"sealed-h2"
 CARDS=ROOT/"holdout-cards"
 OUT=ROOT/"kliep-holdout-output";OUT.mkdir(exist_ok=True)
 FIRST="2026-07-01";LAST="2026-10-31";RULE=(1,1.3333333333)
+# Full combination universe, not a ticket-count target: C(9,3)=84.
+ALL_RULE=(math.comb(9,3),RULE[1])
 AUD=C.Counter()
 MONTH=C.defaultdict(C.Counter)
 def note(name,date,n=1):
@@ -155,6 +157,13 @@ def main():
     # after reconstruction; new-period data is never used to fit weights.
     t0=md.aggregate("trio",[0]);t1=md.aggregate("trio",[1]);score,diag=md.kliep(t0,t1)
     replay=verify_old(score)
+    def predict(n,g,m,ix,o,p,x):return score(x)
+    # Same evaluator, score threshold and profitability gate; remove only truncation.
+    # Report the earlier periods with the identical uncapped rule for comparison.
+    historical_uncapped={}
+    for label,parts in (("2025_h1",[2,3]),("2025_h2",[4]),("2026_h1",[5])):
+        historical_uncapped[label]=md.metrics(md.evaluate("trio",predict,parts,[ALL_RULE])[ALL_RULE])
+    print("UNCAPPED_HISTORICAL_COMPARISON",json.dumps(historical_uncapped,ensure_ascii=False),flush=True)
     markets=read_secure()
     for rid,item in plain_markets().items():
         if rid in markets and markets[rid]!=item:
@@ -163,17 +172,18 @@ def main():
     hold=join(markets);count=sum(len(v["date"]) for v in hold.values())
     if count:
         md.FIELDS=hold
-        def predict(n,g,m,ix,o,p,x):return score(x)
-        rows=md.evaluate("trio",predict,[5],[RULE])[RULE]
-    else:rows=[]
+        evaluated=md.evaluate("trio",predict,[5],[ALL_RULE,RULE])
+        rows=evaluated[ALL_RULE]
+        baseline_rows=evaluated[RULE]
+    else:rows=[];baseline_rows=[]
     total=md.metrics(rows);monthly={}
     for month in ("2026-07","2026-08","2026-09","2026-10"):
-        monthly[month]={"coverage":dict(MONTH[month]),"metrics":md.metrics([r for r in rows if r[0].startswith(month)])}
+        monthly[month]={"coverage":dict(MONTH[month]),"metrics":md.metrics([r for r in rows if r[0].startswith(month)]),"one_ticket_comparison":md.metrics([r for r in baseline_rows if r[0].startswith(month)])}
     ci=md.ci(rows)
     # This extension is descriptive because earlier test failed and user
     # explicitly granted another test. Do not relabel as independent proof
     # of all-time profitability or change acceptance gates after results.
-    report={"period":[FIRST,LAST],"model":"original KLIEP trio","fixed_rule":{"max_tickets_per_race":RULE[0],"threshold":RULE[1]},"replayed":replay,"fit_diagnostics":diag,"coverage":dict(AUD),"joined_races":count,"results":total,"monthly":monthly,"daily_ci95":ci,"limitations":["historical final odds, not actionable pre-close prices","additional test after previous holdout failure, not pristine prospective evidence","archive coverage and actual-payout join may be incomplete","no model updates or rule changes","only aggregates exported, no plaintext odds or secret"]}
+    report={"period":[FIRST,LAST],"model":"original KLIEP trio","fixed_rule":{"max_tickets_per_race":None,"threshold":RULE[1],"selection":"all combinations passing original score and profitability gates"},"replayed":replay,"historical_uncapped":historical_uncapped,"one_ticket_comparison":md.metrics(baseline_rows),"tickets_per_race_distribution":dict(C.Counter(r[1] for r in rows)),"fit_diagnostics":diag,"coverage":dict(AUD),"joined_races":count,"results":total,"monthly":monthly,"daily_ci95":ci,"limitations":["historical final odds, not actionable pre-close prices","additional test after previous holdout failure, not pristine prospective evidence","archive coverage and actual-payout join may be incomplete","no model updates; only the one-ticket cap removed; previous periods also replayed uncapped","only aggregates exported, no plaintext odds or secret"]}
     (OUT/"report.json").write_text(json.dumps(report,ensure_ascii=False,indent=2))
     print("KLIEP_NEW_HOLDOUT_RESULT",json.dumps(report,ensure_ascii=False),flush=True)
     if not count:raise RuntimeError("no verified new-period data")
