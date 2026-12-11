@@ -1,0 +1,51 @@
+name: Eight market discrepancy theories — independent historical experiments
+on:
+  push:
+    branches:
+      - research/eight-market-discrepancy-theories-20261211
+    paths:
+      - 'research/interaction_from_zero/market_discrepancy.py'
+      - '.github/workflows/eight-market-discrepancy.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  experiment:
+    name: "${{ matrix.theory }}"
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix:
+        theory: [kliep, subset_scan, prim, emm, copula_tail, multicalibration, mmd, bocpd]
+    env:
+      OPENBLAS_NUM_THREADS: '2'
+      OMP_NUM_THREADS: '2'
+      MKL_NUM_THREADS: '2'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /research/interaction_from_zero/
+      - uses: actions/download-artifact@v4
+        with:
+          name: eight-theory-data
+          path: theory-data
+          github-token: ${{ github.token }}
+          run-id: 48718678137
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install numpy==2.2.6 scipy==1.15.3
+      - name: Calculate independent discrepancy theory and locked economic test
+        run: python -u research/interaction_from_zero/market_discrepancy.py --theory "${{ matrix.theory }}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: "market-discrepancy-${{ matrix.theory }}"
+          path: market-discrepancy-output/${{ matrix.theory }}/
+          if-no-files-found: warn
