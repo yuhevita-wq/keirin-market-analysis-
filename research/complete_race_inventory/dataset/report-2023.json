@@ -1,12 +1,12 @@
 {
   "year": 2023,
   "union_unique_race_ids": 25543,
-  "complete_all_offered_markets": 22141,
-  "excluded": 3402,
+  "complete_all_offered_markets": 22151,
+  "excluded": 3392,
   "exclusion_reasons_nonexclusive": {
-    "no_actual_payout": 674,
-    "no_complete_card": 1702,
-    "no_complete_finish": 2431,
+    "no_actual_payout": 664,
+    "no_complete_card": 1692,
+    "no_complete_finish": 2421,
     "missing_or_invalid_rider_stats": 776,
     "invalid_odds_source": 122,
     "no_complete_all_offered_odds": 580,
@@ -15,15 +15,15 @@
     "incomplete_or_nonstandard_full_finish": 277,
     "withdrawn_rider": 228,
     "missing_or_invalid_published_line": 126,
-    "missing_race_metadata": 83,
+    "missing_race_metadata": 73,
     "conflicting_or_invalid_payout": 2
   },
   "market_counts": {
-    "2shafuku": 22141,
-    "2shatan": 22141,
-    "3renpuku": 22141,
-    "3rentan": 22141,
-    "wide": 22141,
+    "2shafuku": 22151,
+    "2shatan": 22151,
+    "3renpuku": 22151,
+    "3rentan": 22151,
+    "wide": 22151,
     "2wakufuku": 1857,
     "2wakutan": 1857
   },
@@ -38,7 +38,7 @@
     "2023-11": 1850,
     "2023-01": 1895,
     "2023-02": 1835,
-    "2023-03": 1813,
+    "2023-03": 1823,
     "2023-12": 1876
   },
   "files": [
@@ -54,8 +54,8 @@
     },
     {
       "file": "2023-03.jsonl.gz.p7m",
-      "races": 1813,
-      "sha256": "e5b9b1c1a38933ca1727dfeea236cc4fd9a800bdabfacd29c0e5aed497a393c1"
+      "races": 1823,
+      "sha256": "b42958212df3588757a3525d7844f344e0ba4b24e09575647b99c7f684d40c61"
     },
     {
       "file": "2023-04.jsonl.gz.p7m",
@@ -105,7 +105,7 @@
   ],
   "excluded_ledger": {
     "file": "2023-excluded.jsonl.gz.p7m",
-    "sha256": "03f8caa31ff0c8b3ee7bf33f90fd5a562c6ecd887031061063eaded2af61a936"
+    "sha256": "6e70db678d8dbf0a3961e5ce490b67b7792bb9225b20168d402a93b963bdf11d"
   },
   "source_marginal_counts_before_repair": {
     "complete_card": 22462,
@@ -239,6 +239,77 @@
         "failure_ledger": {
           "file": "2023-04-failures.jsonl.gz.p7m",
           "sha256": "275c3358bf88c8d5ffcf802f6943108d2015bbfbab3b52f4efac2beb229c507a"
+        }
+      }
+    ],
+    "prior_records_preserved": true
+  },
+  "repair_pass2": {
+    "added": 10,
+    "old_complete": 22141,
+    "reports": [
+      {
+        "month": "2023-03",
+        "target": 136,
+        "targets_by_class": {
+          "A3": 136
+        },
+        "added": 10,
+        "added_by_class": {
+          "A3": 10
+        },
+        "failed": 126,
+        "failure_stages": {
+          "result": 35,
+          "line": 20,
+          "source": 71
+        },
+        "old_odds": 126,
+        "archive_invalid": 0,
+        "failure_details": {
+          "result:nonstandard_or_incomplete_finish": 35,
+          "line:all detail variants failed: missing_or_invalid_rider_stats": 12,
+          "line:all detail variants failed: withdrawn_rider": 8,
+          "source:missing_or_conflicting_meeting_grade": 71
+        },
+        "delta": {
+          "file": "2023-03-delta.jsonl.gz.p7m",
+          "sha256": "49cd7c9bf8d53d79c2f8c1aac08a4108b2c73a13c9968239b6c6f3518aadde76"
+        },
+        "failure_ledger": {
+          "file": "2023-03-failures.jsonl.gz.p7m",
+          "sha256": "d75fc72c3793c6e2cff8a01e8f48ae7a66d9c547d7001331e6144e91e28d6208"
+        }
+      },
+      {
+        "month": "2023-04",
+        "target": 196,
+        "targets_by_class": {
+          "A3": 196
+        },
+        "added": 0,
+        "added_by_class": {},
+        "failed": 196,
+        "failure_stages": {
+          "line": 13,
+          "source": 162,
+          "result": 21
+        },
+        "old_odds": 187,
+        "archive_invalid": 0,
+        "failure_details": {
+          "line:all detail variants failed: missing_or_invalid_rider_stats": 8,
+          "source:missing_or_conflicting_meeting_grade": 162,
+          "result:nonstandard_or_incomplete_finish": 21,
+          "line:all detail variants failed: withdrawn_rider": 5
+        },
+        "delta": {
+          "file": "2023-04-delta.jsonl.gz.p7m",
+          "sha256": "1d1b3c408f941fdc27cb496e73c645678329b83ef8ac7dae7cdfec457318ef57"
+        },
+        "failure_ledger": {
+          "file": "2023-04-failures.jsonl.gz.p7m",
+          "sha256": "033d48cd2ecd44749180eed5fbd77e8a7383d4a9fd6a2370c13ddaed2ffe6b07"
         }
       }
     ],
