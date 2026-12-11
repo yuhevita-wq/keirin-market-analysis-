@@ -1,0 +1,80 @@
+name: KLIEP trio — locked July–October 2026 extension
+on:
+  push:
+    branches: [research/kliep-trio-next-holdout-20261211]
+    paths:
+      - 'research/interaction_from_zero/kliep_next_holdout.py'
+      - '.github/workflows/kliep-next-holdout.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  holdout:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      OPENBLAS_NUM_THREADS: '2'
+      OMP_NUM_THREADS: '2'
+      MKL_NUM_THREADS: '2'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          filter: blob:none
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /research/interaction_from_zero/
+      - uses: actions/download-artifact@v4
+        with:
+          name: eight-theory-data
+          path: theory-data
+          github-token: ${{ github.token }}
+          run-id: 48718678137
+      - uses: actions/checkout@v4
+        with:
+          ref: 115f3990111e005c3919223e98c0d03cd70adc8f
+          path: holdout-cards
+          filter: blob:none
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /data/2026_future_block1/
+            /data/a_class_12/2026_07_08/
+            /data/a_class_12/2026_09_1002/
+            /data/a3_challenge/2026_07_08/
+            /data/a3_challenge/2026_09_1007/
+            /data/rider_condition_2026_backfill/2026_07/
+            /data/rider_condition_2026_backfill/2026_08/
+            /data/rider_condition_2026_backfill/2026_09/
+            /data/rider_condition_2026_backfill/2026_10/
+            /data/rider_condition_gap_2026/
+            /data/odds_universe_v1/data/2026_future_block1/
+      - uses: actions/checkout@v4
+        with:
+          ref: fd3b004b0089513bb2eceb7fbc8ce40617efa92c
+          path: sealed-h2
+          filter: blob:none
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /data/odds_h2_2026_encrypted/
+            /odds_market/
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: |
+          pip install numpy==2.2.6 pandas==2.2.3 scipy==1.15.3 scikit-learn==1.6.1 requests beautifulsoup4
+          pip install torch==2.7.1 --index-url https://download.pytorch.org/whl/cpu
+      - name: Verify syntax and locked model, decrypt only in private ephemeral runner
+        env:
+          KEIRIN_SEVEN_BET_PRIVATE_KEY_PEM: ${{ secrets.KEIRIN_SEVEN_BET_PRIVATE_KEY_PEM }}
+        run: |
+          python -m py_compile research/interaction_from_zero/kliep_next_holdout.py
+          python -u research/interaction_from_zero/kliep_next_holdout.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: kliep-trio-next-holdout-aggregate
+          path: kliep-holdout-output/report.json
+          if-no-files-found: warn
