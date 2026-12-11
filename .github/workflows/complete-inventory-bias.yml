@@ -1,0 +1,45 @@
+name: 2023 frozen data selection bias audit
+on:
+  push:
+    branches: [research/complete-race-data-inventory-20261211]
+    paths:
+      - 'research/complete_inventory_bias/**'
+      - '.github/workflows/complete-inventory-bias.yml'
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          filter: blob:none
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /research/complete_inventory_bias/
+            /research/complete_race_inventory/build.py
+            /research/complete_race_inventory/dataset/report-2023.json
+            /research/complete_race_inventory/dataset/2023-*.p7m
+            /odds_market/
+            /data/2023/
+            /data/a_class_12/2023*/
+            /data/a3_challenge/2023*/
+            /data/grade_races/
+            /data/g3/2023/
+            /data/unarchived_races_v1/
+            /data/nationwide_calendar/2023*/
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install requests beautifulsoup4
+      - name: Compare frozen accepted and excluded race IDs
+        env:
+          KEIRIN_SEVEN_BET_PRIVATE_KEY_PEM: ${{ secrets.KEIRIN_SEVEN_BET_PRIVATE_KEY_PEM }}
+        run: python -u research/complete_inventory_bias/audit.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bias-audit-2023
+          path: bias-2023.json
+          if-no-files-found: error
