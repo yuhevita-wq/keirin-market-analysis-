@@ -1,0 +1,99 @@
+name: Complete race data inventory — all offered markets
+on:
+  push:
+    branches: [research/complete-race-data-inventory-20261211]
+    paths:
+      - 'research/complete_race_inventory/**'
+      - '.github/workflows/complete-race-inventory.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  inventory:
+    strategy:
+      fail-fast: false
+      matrix:
+        year: [2021, 2022, 2023, 2024, 2025, 2026]
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          filter: blob:none
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /research/complete_race_inventory/
+            /odds_market/
+            /data/2021/
+            /data/2022/
+            /data/2023/
+            /data/2024/
+            /data/2025/
+            /data/2026_h1/
+            /data/2026_future_block1/
+            /data/a_class_12/
+            /data/a3_challenge/
+            /data/grade_races/
+            /data/g3/
+            /data/unarchived_races_v1/
+            /data/rider_condition_2026_backfill/
+            /data/rider_condition_gap_2026/
+            /data/new_archive/
+            /data/nationwide/
+            /data/historical/
+            /data/extra_races/
+            /data/result_universe_v2/combined/
+            /data/odds_ciphertext/${{ matrix.year }}/
+      - uses: actions/checkout@v4
+        if: matrix.year == 2026
+        with:
+          ref: fd3b004b0089513bb2eceb7fbc8ce40617efa92c
+          path: sealed-h2
+          filter: blob:none
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /data/odds_h2_2026_encrypted/
+            /odds_market/
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install requests beautifulsoup4
+      - name: Audit and seal only complete joined records
+        env:
+          KEIRIN_SEVEN_BET_PRIVATE_KEY_PEM: ${{ secrets.KEIRIN_SEVEN_BET_PRIVATE_KEY_PEM }}
+        run: |
+          python -m py_compile research/complete_race_inventory/build.py
+          python -u research/complete_race_inventory/build.py ${{ matrix.year }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: complete-race-inventory-${{ matrix.year }}
+          path: complete-race-inventory-output/
+          retention-days: 90
+          if-no-files-found: error
+  publish:
+    needs: inventory
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /research/complete_race_inventory/
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: complete-race-inventory-*
+          merge-multiple: true
+          path: research/complete_race_inventory/dataset
+      - name: Verify and publish sealed dataset and aggregate manifest on research branch only
+        run: |
+          python research/complete_race_inventory/publish.py
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add research/complete_race_inventory/dataset/
+          git commit -m 'Publish encrypted complete race inventory and audited counts [skip ci]'
+          git push origin HEAD:refs/heads/research/complete-race-data-inventory-20261211
