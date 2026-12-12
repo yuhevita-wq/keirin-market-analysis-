@@ -1,0 +1,41 @@
+name: Frozen wide model agreement test
+on:
+  push:
+    branches: [research/wide-consensus-20261212]
+    paths:
+      - 'wide_consensus.py'
+      - '.github/workflows/wide-consensus.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      OPENBLAS_NUM_THREADS: '1'
+      OMP_NUM_THREADS: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install numpy scipy
+      - name: Replay fixed models and verify original counts
+        env:
+          KEIRIN_SEVEN_BET_PRIVATE_KEY_PEM: ${{ secrets.KEIRIN_SEVEN_BET_PRIVATE_KEY_PEM }}
+        run: |
+          python -m py_compile wide_consensus.py
+          python -u wide_consensus.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wide-consensus
+          path: wide-consensus-results/summary.json
+          if-no-files-found: error
+      - name: Save aggregate only
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add wide-consensus-results/summary.json
+          git commit -m 'Save frozen wide agreement comparison [skip ci]'
+          git push origin HEAD:refs/heads/research/wide-consensus-20261212
