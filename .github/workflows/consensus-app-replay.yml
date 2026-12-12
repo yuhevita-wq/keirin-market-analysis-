@@ -1,0 +1,30 @@
+name: Consensus app inference replay
+on:
+  push:
+    branches: [research/wide-consensus-app-handoff]
+    paths: ['wide_consensus_inference.py', 'replay_consensus_app.py', '.github/workflows/consensus-app-replay.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  replay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      OPENBLAS_NUM_THREADS: '1'
+      OMP_NUM_THREADS: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install numpy scipy
+      - name: Replay frozen app inference
+        env:
+          KEIRIN_SEVEN_BET_PRIVATE_KEY_PEM: ${{ secrets.KEIRIN_SEVEN_BET_PRIVATE_KEY_PEM }}
+        run: python -u replay_consensus_app.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: consensus-app-replay
+          path: consensus-app-replay.json
+          if-no-files-found: error
