@@ -1,0 +1,35 @@
+name: Validate canonical odds v2 repaired reader
+on:
+  push:
+    branches: [repair/canonical-odds-v2-20261212]
+    paths: ['audit_odds_v2.py', 'keirin_data.py', '.github/workflows/audit-odds-v2.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install numpy scipy
+      - name: Validate corrected canonical data and reader
+        env:
+          KEIRIN_SEVEN_BET_PRIVATE_KEY_PEM: ${{ secrets.KEIRIN_SEVEN_BET_PRIVATE_KEY_PEM }}
+        run: |
+          python -m py_compile keirin_data.py audit_odds_v2.py
+          python -u audit_odds_v2.py
+          python -u keirin_data.py --verify
+      - uses: actions/upload-artifact@v4
+        with:
+          name: odds-v2-validation
+          path: odds-v2-audit/report.json
+      - run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add odds-v2-audit/report.json
+          git commit -m 'Release audited logical odds v2 view [skip ci]'
+          git push origin HEAD:refs/heads/repair/canonical-odds-v2-20261212
