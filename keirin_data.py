@@ -81,7 +81,7 @@ def main():
     m=manifest();out={"name":NAME,"schema_version":VERSION,"complete_races":m["complete_races"],"market_counts":m["market_counts"]}
     if a.verify:
         n=0;c=Counter()
-        for row in iter_races():n+=1;c.update(row["final_odds"])
+        for row in iter_races():n+=1;c.update(row["final_odds"].keys())
         assert n==m["complete_races"] and dict(c)==m["market_counts"]
         out["verified_decrypted_races"]=n
     print(json.dumps(out,ensure_ascii=False))
