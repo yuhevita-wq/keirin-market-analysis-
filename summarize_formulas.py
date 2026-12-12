@@ -2,7 +2,8 @@ import json
 from pathlib import Path
 p=Path("formula-results")
 markets=("2shatan","2shafuku","wide","3renpuku","3rentan","2wakutan","2wakufuku")
-m=json.loads(Path("dataset/manifest.json").read_text())
+from keirin_data import manifest
+m=manifest()
 results={}
 for k in markets:
     x=json.loads((p/(k+".json")).read_text())
