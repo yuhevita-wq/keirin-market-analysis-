@@ -1,0 +1,44 @@
+name: Frozen DFL trifecta allocation and no-loss-on-hit audit
+on:
+  push:
+    branches: [research/dfl-trifecta-allocation-20261212]
+    paths:
+      - 'dfl_trifecta_allocation.py'
+      - '.github/workflows/dfl-trifecta-allocation.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      OPENBLAS_NUM_THREADS: '1'
+      OMP_NUM_THREADS: '1'
+      MKL_NUM_THREADS: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install numpy scipy
+      - name: Synthetic integer allocation tests
+        run: |
+          python -m py_compile dfl_trifecta_allocation.py
+          python dfl_trifecta_allocation.py --smoke
+      - name: Replay frozen DFL and compare three allocations
+        env:
+          KEIRIN_SEVEN_BET_PRIVATE_KEY_PEM: ${{ secrets.KEIRIN_SEVEN_BET_PRIVATE_KEY_PEM }}
+        run: python -u dfl_trifecta_allocation.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dfl-allocation-results
+          path: dfl-allocation-results/
+          if-no-files-found: error
+      - name: Save audit report
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add dfl-allocation-results/
+          git commit -m 'Save frozen DFL allocation audit [skip ci]'
+          git push origin HEAD:refs/heads/research/dfl-trifecta-allocation-20261212
