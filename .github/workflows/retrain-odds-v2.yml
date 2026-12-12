@@ -1,0 +1,463 @@
+name: Audited odds v2 sequential research replay
+on:
+  push:
+    branches: [research/retrain-odds-v2-20261212]
+    paths: ['.github/workflows/retrain-odds-v2.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  OPENBLAS_NUM_THREADS: '1'
+  OMP_NUM_THREADS: '1'
+  MKL_NUM_THREADS: '1'
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install numpy scipy trueskill
+      - name: Recheck corrected archive before any fitting
+        env:
+          KEIRIN_SEVEN_BET_PRIVATE_KEY_PEM: ${{ secrets.KEIRIN_SEVEN_BET_PRIVATE_KEY_PEM }}
+        run: python -u keirin_data.py --verify
+  base:
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        market: [2shatan, 2shafuku, wide, 3renpuku, 3rentan, 2wakutan, 2wakufuku]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install numpy scipy trueskill
+      - name: Run independent full fit on corrected odds
+        env:
+          KEIRIN_SEVEN_BET_PRIVATE_KEY_PEM: ${{ secrets.KEIRIN_SEVEN_BET_PRIVATE_KEY_PEM }}
+        run: |
+          python -m py_compile market_formulas.py
+          python -u market_formulas.py --market "${{ matrix.market }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v2-base-raw-${{ matrix.market }}
+          path: formula-output/*.json
+          if-no-files-found: error
+          retention-days: 90
+  base_summary:
+    needs: base
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install numpy scipy trueskill
+      - run: rm -rf formula-results formula-results
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: v2-base-raw-*
+          path: formula-results
+          merge-multiple: true
+      - name: Verify complete fresh reports
+        run: |
+          python summarize_formulas.py
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          files=list(Path('formula-results').glob('*.json'))
+          assert len(files)==8, len(files)
+          for f in files:
+              x=json.loads(f.read_text())
+              if f.name=='summary.json':
+                  assert x.get('complete',True)
+                  continue
+              assert x.get('archive_races',x.get('source_archive_races'))==83588, f
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v2-base-summary
+          path: formula-results/
+          if-no-files-found: error
+          retention-days: 90
+
+  first15:
+    needs: base_summary
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        method: [hodge, ising, dpp, blade_chest, shin, rank_centrality, trueskill, mallows, cdm, dirichlet, information_projection, yager, sparsemax, dma, dro, market_projection_control]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install numpy scipy trueskill
+      - run: rm -rf formula-results
+      - uses: actions/download-artifact@v4
+        with:
+          name: v2-base-summary
+          path: formula-results
+      - name: Run independent full fit on corrected odds
+        env:
+          KEIRIN_SEVEN_BET_PRIVATE_KEY_PEM: ${{ secrets.KEIRIN_SEVEN_BET_PRIVATE_KEY_PEM }}
+        run: |
+          python -m py_compile fifteen_theories.py
+          python fifteen_theories.py --smoke
+          python -u fifteen_theories.py --method "${{ matrix.method }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v2-first15-raw-${{ matrix.method }}
+          path: fifteen-output/*.json
+          if-no-files-found: error
+          retention-days: 90
+  first15_summary:
+    needs: first15
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install numpy scipy trueskill
+      - run: rm -rf fifteen-results fifteen-artifacts
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: v2-first15-raw-*
+          path: fifteen-artifacts
+          merge-multiple: false
+      - name: Verify complete fresh reports
+        run: |
+          python summarize_fifteen.py
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          files=list(Path('fifteen-results').glob('*.json'))
+          assert len(files)==17, len(files)
+          for f in files:
+              x=json.loads(f.read_text())
+              if f.name=='summary.json':
+                  assert x.get('complete',True)
+                  continue
+              assert x.get('archive_races',x.get('source_archive_races'))==83588, f
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v2-first15-summary
+          path: fifteen-results/
+          if-no-files-found: error
+          retention-days: 90
+
+  second15:
+    needs: first15_summary
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        method: [discounted_harville, henery_normal, extended_pl, rank_logit, prelec, longshot_context, elimination_aspects, consideration_sets, beta_calibration, venn_abers, hypergraph, aitchison, mixture_pl, cross_nested_logit, beta_linear_pool]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install numpy scipy trueskill
+      - run: rm -rf formula-results
+      - uses: actions/download-artifact@v4
+        with:
+          name: v2-base-summary
+          path: formula-results
+      - name: Run independent full fit on corrected odds
+        env:
+          KEIRIN_SEVEN_BET_PRIVATE_KEY_PEM: ${{ secrets.KEIRIN_SEVEN_BET_PRIVATE_KEY_PEM }}
+        run: |
+          python -m py_compile second_theories.py
+          python second_theories.py --smoke
+          python -u second_theories.py --method "${{ matrix.method }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v2-second15-raw-${{ matrix.method }}
+          path: fifteen-output/*.json
+          if-no-files-found: error
+          retention-days: 90
+  second15_summary:
+    needs: second15
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install numpy scipy trueskill
+      - run: rm -rf second-theories-results second-artifacts
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: v2-second15-raw-*
+          path: second-artifacts
+          merge-multiple: false
+      - name: Verify complete fresh reports
+        run: |
+          python summarize_second.py
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          files=list(Path('second-theories-results').glob('*.json'))
+          assert len(files)==16, len(files)
+          for f in files:
+              x=json.loads(f.read_text())
+              if f.name=='summary.json':
+                  assert x.get('complete',True)
+                  continue
+              assert x.get('archive_races',x.get('source_archive_races'))==83588, f
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v2-second15-summary
+          path: second-theories-results/
+          if-no-files-found: error
+          retention-days: 90
+
+  ticket:
+    needs: second15_summary
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        market: [2shatan, 2shafuku, wide, 3renpuku, 3rentan, 2wakutan, 2wakufuku]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install numpy scipy trueskill
+      - run: rm -rf formula-results
+      - uses: actions/download-artifact@v4
+        with:
+          name: v2-base-summary
+          path: formula-results
+      - name: Run independent full fit on corrected odds
+        env:
+          KEIRIN_SEVEN_BET_PRIVATE_KEY_PEM: ${{ secrets.KEIRIN_SEVEN_BET_PRIVATE_KEY_PEM }}
+        run: |
+          python -m py_compile ticket_specific_formulas.py
+          python ticket_specific_formulas.py --smoke
+          python -u ticket_specific_formulas.py --market "${{ matrix.market }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v2-ticket-raw-${{ matrix.market }}
+          path: ticket-specific-output/*.json
+          if-no-files-found: error
+          retention-days: 90
+  ticket_summary:
+    needs: ticket
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install numpy scipy trueskill
+      - run: rm -rf ticket-specific-results ticket-specific-artifacts
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: v2-ticket-raw-*
+          path: ticket-specific-artifacts
+          merge-multiple: false
+      - name: Verify complete fresh reports
+        run: |
+          python summarize_ticket_specific.py
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          files=list(Path('ticket-specific-results').glob('*.json'))
+          assert len(files)==8, len(files)
+          for f in files:
+              x=json.loads(f.read_text())
+              if f.name=='summary.json':
+                  assert x.get('complete',True)
+                  continue
+              assert x.get('archive_races',x.get('source_archive_races'))==83588, f
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v2-ticket-summary
+          path: ticket-specific-results/
+          if-no-files-found: error
+          retention-days: 90
+
+  five:
+    needs: ticket_summary
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        market: [2shatan, 2shafuku, wide, 3renpuku, 3rentan, 2wakutan, 2wakufuku]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install numpy scipy trueskill
+      - run: rm -rf formula-results
+      - uses: actions/download-artifact@v4
+        with:
+          name: v2-base-summary
+          path: formula-results
+      - name: Run independent full fit on corrected odds
+        env:
+          KEIRIN_SEVEN_BET_PRIVATE_KEY_PEM: ${{ secrets.KEIRIN_SEVEN_BET_PRIVATE_KEY_PEM }}
+        run: |
+          python -m py_compile five_new_theories.py
+          python five_new_theories.py --smoke
+          python -u five_new_theories.py --market "${{ matrix.market }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v2-five-raw-${{ matrix.market }}
+          path: five-theories-output/*.json
+          if-no-files-found: error
+          retention-days: 90
+  five_summary:
+    needs: five
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install numpy scipy trueskill
+      - run: rm -rf five-theories-results five-theories-artifacts
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: v2-five-raw-*
+          path: five-theories-artifacts
+          merge-multiple: false
+      - name: Verify complete fresh reports
+        run: |
+          python summarize_five_new.py
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          files=list(Path('five-theories-results').glob('*.json'))
+          assert len(files)==8, len(files)
+          for f in files:
+              x=json.loads(f.read_text())
+              if f.name=='summary.json':
+                  assert x.get('complete',True)
+                  continue
+              assert x.get('archive_races',x.get('source_archive_races'))==83588, f
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v2-five-summary
+          path: five-theories-results/
+          if-no-files-found: error
+          retention-days: 90
+
+  agreement:
+    needs: [base_summary, first15_summary]
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install numpy scipy trueskill
+      - run: rm -rf formula-results fifteen-results wide-consensus-results
+      - uses: actions/download-artifact@v4
+        with:
+          name: v2-base-summary
+          path: formula-results
+      - uses: actions/download-artifact@v4
+        with:
+          name: v2-first15-summary
+          path: fifteen-results
+      - name: Recompute agreement with new fits
+        env:
+          KEIRIN_SEVEN_BET_PRIVATE_KEY_PEM: ${{ secrets.KEIRIN_SEVEN_BET_PRIVATE_KEY_PEM }}
+        run: python -u wide_consensus.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v2-agreement-summary
+          path: wide-consensus-results/
+          if-no-files-found: error
+          retention-days: 90
+
+  allocation:
+    needs: five_summary
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install numpy scipy trueskill
+      - run: rm -rf five-theories-results dfl-allocation-results
+      - uses: actions/download-artifact@v4
+        with:
+          name: v2-five-summary
+          path: five-theories-results
+      - name: Compare fixed selection and all feasible allocations
+        env:
+          KEIRIN_SEVEN_BET_PRIVATE_KEY_PEM: ${{ secrets.KEIRIN_SEVEN_BET_PRIVATE_KEY_PEM }}
+        run: python -u dfl_trifecta_allocation.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v2-allocation-summary
+          path: dfl-allocation-results/
+          if-no-files-found: error
+          retention-days: 90
+
+  publish:
+    needs: [base_summary, first15_summary, second15_summary, ticket_summary, five_summary, agreement, allocation]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install numpy scipy trueskill
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: v2-*-summary
+          path: v2-replay-results
+      - name: Save stage status and fresh output only
+        env:
+          STAGE_STATUS: ${{ toJSON(needs) }}
+        run: |
+          python - <<'PY'
+          import json,os
+          from pathlib import Path
+          d=Path('v2-replay-results');d.mkdir(exist_ok=True)
+          s=json.loads(os.environ['STAGE_STATUS'])
+          (d/'stage-status.json').write_text(json.dumps({k:v['result'] for k,v in s.items()},indent=2))
+          PY
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add v2-replay-results/
+          git commit -m 'Save corrected odds v2 research replay [skip ci]'
+          git push origin HEAD:refs/heads/research/retrain-odds-v2-20261212
+      - name: Fail if any stage incomplete
+        env:
+          STAGE_STATUS: ${{ toJSON(needs) }}
+        run: |
+          python -c 'import json,os; assert all(v["result"]=="success" for v in json.loads(os.environ["STAGE_STATUS"]).values())'
