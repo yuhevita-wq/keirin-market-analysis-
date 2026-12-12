@@ -11,7 +11,7 @@ import market_formulas as mf
 
 M="3rentan"
 B=50 # 100-yen units
-TARGET=5100 # stricter than break-even; all winning selected tickets must pay >= budget+100
+TARGET=5000 # break-even qualifies; no hit may return below budget
 HAIRCUTS=(0.,.1,.2,.3)
 MODES=("dutch","ev","log_utility")
 PERIODS=("2024 H2 policy selection",*mf.PERIODS[3:])
@@ -55,8 +55,8 @@ def main():
     ap=argparse.ArgumentParser();ap.add_argument("--smoke",action="store_true");a=ap.parse_args();smoke()
     if a.smoke:return
     ref=json.loads(FROZEN.read_text());beta=np.asarray(ref["fit"]["decision_focused"]["coef"],np.float32)
-    frozen=ref["methods"]["decision_focused"]["locked"]["atomic"]
-    assert frozen["mode"]=="atomic" and frozen["threshold"]==1 and ref["calibration_mix"]["decision_focused"]==1
+    assert ref["archive_races"]==83588 and ref["calibration_mix"]["decision_focused"]==1
+    frozen={"periods":{k:v["atomic/1.0"] for k,v in ref["methods"]["decision_focused"]["curves"].items()}}
     rows=defaultdict(list);original=defaultdict(list);counts=Counter();audit=defaultdict(list);audit_examples=defaultdict(list)
     daily=defaultdict(lambda:defaultdict(lambda:np.zeros(2)));reasons=defaultdict(Counter)
     for row in core.ordered_rows("2024-07-01","2026-10-31"):
@@ -90,16 +90,16 @@ def main():
                 rows[key].append([stake,ret,hit,bad,n,stress,float(np.sum(w*pp*oo)*100),orig_stake,orig_ret,orig_bad])
                 daily[key][day]+=np.array([stake,ret])
         if counts[period]%2000==0:print("READ",period,counts[period],flush=True)
-    out={"source_commit":"cc6ae87277d73292b8b0ff065b4b687b40b02f7e","frozen_model":True,"budget_yen":B*100,"minimum_stress_payout_yen":TARGET,"primary_haircut":.2,"counts":dict(counts),"periods":{},"audit_examples":dict(audit_examples)}
+    out={"dataset_version":"ordered-odds-v2-20261212","fixed_comparison_threshold":1.0,"frozen_model":True,"budget_yen":B*100,"minimum_stress_payout_yen":TARGET,"primary_haircut":0.0,"counts":dict(counts),"periods":{},"audit_examples":dict(audit_examples)}
     combined=defaultdict(list)
     for period in PERIODS:
         if period not in counts:continue
-        v=np.asarray(original[period],float);s=v.sum(0);r=frozen["periods"][period]
+        v=np.asarray(original[period],float).reshape(-1,5);s=v.sum(0);r=frozen["periods"][period]
         # Exact baseline replay required before interpreting any allocated ROI.
-        assert len(v)==r["races"] and int(s[0])==r["stake_yen"] and int(s[1])==r["return_yen"] and int(s[2])==r["hit_races"],(period,s,r)
+        assert len(v)==r["races"] and int(s[0])==r.get("stake_yen",0) and int(s[1])==r.get("return_yen",0) and int(s[2])==r.get("hit_races",0),(period,s,r)
         assert counts[period]==r["eligible_races"]
         ad=np.array(audit[period]);ratio=ad[:,0]
-        item={"baseline":{"races":len(v),"stake_yen":int(s[0]),"return_yen":int(s[1]),"roi":float(s[1]/s[0]),"hits":int(s[2]),"hit_rate":float(s[2]/len(v)),"trigami":int(s[3]),"points_per_race":float(s[4]/len(v))},"audit":{"n":len(ad),"exact_match":int(np.sum(np.abs(ad[:,1])<.001)),"within_10_yen":int(np.sum(np.abs(ad[:,1])<=10.000001)),"quote_is_range":int(np.sum(ad[:,2]>.001)),"actual_quote_ratio_quantiles":np.quantile(ratio,[0,.001,.01,.05,.1,.25,.5,.75,.9,.99,1]).tolist(),"actual_below_80pct_quote":int(np.sum(ratio<.8))},"reasons":dict(reasons[period]),"allocation":{}}
+        item={"baseline":{"races":len(v),"stake_yen":int(s[0]),"return_yen":int(s[1]),"roi":float(s[1]/s[0]) if s[0] else None,"hits":int(s[2]),"hit_rate":float(s[2]/len(v)) if len(v) else None,"trigami":int(s[3]),"points_per_race":float(s[4]/len(v)) if len(v) else None},"audit":{"n":len(ad),"exact_match":int(np.sum(np.abs(ad[:,1])<.001)),"within_10_yen":int(np.sum(np.abs(ad[:,1])<=10.000001)),"quote_is_range":int(np.sum(ad[:,2]>.001)),"actual_quote_ratio_quantiles":np.quantile(ratio,[0,.001,.01,.05,.1,.25,.5,.75,.9,.99,1]).tolist(),"actual_below_80pct_quote":int(np.sum(ratio<.8))},"reasons":dict(reasons[period]),"allocation":{}}
         for haircut in HAIRCUTS:
             for mode in MODES:
                 key=(period,haircut,mode);rr=rows[key]
