@@ -1,100 +1,88 @@
-"""Canonical reader for 競輪統合データ. No models or betting logic."""
-import argparse
-import gzip
-import hashlib
-import json
-import os
-import subprocess
-import tempfile
-from datetime import date
+"""Canonical odds v2: fixed source-level permutation, not outcome-derived correction.
+Raw encrypted files remain immutable. All training must use this module, never raw_v1.
+The audit report gates access and pins the raw archive manifest. No label-based remapping.
+"""
+import argparse,copy,hashlib,json
+from collections import Counter
+from functools import lru_cache
 from pathlib import Path
+import keirin_data_raw_v1 as raw
+ROOT=raw.ROOT
+DATA=raw.DATA
+CERT=raw.CERT
+NAME="競輪統合データ v2 (ordered odds orientation repaired)"
+VERSION="ordered-odds-v2-20261212"
+REPORT=ROOT/"odds-v2-audit"/"report.json"
+PERM={"3rentan":(0,2,1),"2shatan":(1,0),"2wakutan":(1,0)}
+sha256=raw.sha256
 
-ROOT = Path(__file__).resolve().parent
-DATA = ROOT / "dataset"
-CERT = ROOT / "vault_public_cert.pem"
-NAME = "競輪統合データ"
+def normalize_books(books):
+    corrected={}
+    for market,book in books.items():
+        if market not in PERM:
+            corrected[market]=dict(book);continue
+        p=PERM[market];out={}
+        for k,v in book.items():
+            parts=k.split("-")
+            if len(parts)!=len(p):raise ValueError("invalid key "+market+" "+k)
+            new="-".join(parts[i] for i in p)
+            if new in out:raise ValueError("duplicate mapped key "+market+" "+new)
+            out[new]=v
+        if set(out)!=set(book):raise ValueError("key set changed "+market)
+        corrected[market]=out
+    return corrected
+
+def normalize_row(row):
+    # This transformation does not read the outcome or payouts.
+    return {**row,"final_odds":normalize_books(row["final_odds"])}
+
+def raw_manifest_hash():return sha256(DATA/"manifest.json")
+
+@lru_cache(None)
+def _verified():
+    if not REPORT.exists():raise RuntimeError("v2 not released: run independent archive audit first")
+    r=json.loads(REPORT.read_text(encoding="utf-8"))
+    if r.get("version")!=VERSION or r.get("status")!="pass":raise RuntimeError("v2 audit not passed")
+    if r.get("raw_manifest_sha256")!=raw_manifest_hash():raise RuntimeError("raw manifest changed; re-audit required")
+    if r.get("accepted")!=83588 or r.get("raw_races")!=83593 or len(r.get("quarantine",[]))!=5:raise RuntimeError("unexpected v2 release counts")
+    ids=frozenset(x["race_id"] for x in r["quarantine"])
+    if len(ids)!=5:raise RuntimeError("duplicate quarantine id")
+    return r,ids
 
 def manifest():
-    m = json.loads((DATA / "manifest.json").read_text(encoding="utf-8"))
-    entries = [f for y in m["years"] for f in y["files"]]
-    if len({f["file"] for f in entries}) != len(entries):
-        raise ValueError("Duplicate monthly files in manifest")
-    if sum(f["races"] for f in entries) != m["complete_races"]:
-        raise ValueError("Manifest count mismatch")
+    r,_=_verified()
+    m=copy.deepcopy(raw.manifest())
+    m["raw_complete_races"]=m["complete_races"]
+    m["complete_races"]=r["accepted"]
+    m["market_counts"]=r["accepted_market_counts"]
+    m["months"]=r["accepted_months"]
+    m["schema_version"]=VERSION
+    m["raw_manifest_sha256"]=r["raw_manifest_sha256"]
+    m["quarantined_races"]=len(r["quarantine"])
+    m["limitations"]=list(m.get("limitations",[]))+["Logical v2 view; ciphertext SHA refers to unmodified v1 storage. The five quarantined races are excluded from every market, never adjusted using outcomes."]
+    for y in m["years"]:
+        year=str(y["year"])
+        y["raw_complete_all_offered_markets"]=y["complete_all_offered_markets"]
+        y["months"]={k:v for k,v in r["accepted_months"].items() if k.startswith(year+"-")}
+        y["complete_all_offered_markets"]=sum(y["months"].values())
+        y["market_counts"]=r["accepted_year_market_counts"][year]
+        for f in y["files"]:
+            f["raw_races"]=f["races"]
+            f["races"]=y["months"].get(f["file"][:7],0)
     return m
 
-def sha256(p):
-    h = hashlib.sha256()
-    with p.open("rb") as f:
-        for block in iter(lambda: f.read(1024*1024), b""):
-            h.update(block)
-    return h.hexdigest()
-
-def iter_races(start="2021-01-01", end="2026-10-31"):
-    first, last = date.fromisoformat(start), date.fromisoformat(end)
-    if first > last:
-        raise ValueError("start after end")
-    m = manifest()
-    files = sorted((f for y in m["years"] for f in y["files"]), key=lambda f:f["file"])
-    secret = os.environ.get("KEIRIN_SEVEN_BET_PRIVATE_KEY_PEM")
-    if not secret:
-        raise RuntimeError("Existing authorized decryption key is required")
-    seen=set()
-    with tempfile.TemporaryDirectory(prefix="keirin-data-") as d:
-        d=Path(d)
-        key=d/"key.pem"
-        fd=os.open(key,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
-        with os.fdopen(fd,"w") as f:
-            f.write(secret.replace("\r\n","\n"))
-        del secret
-        for info in files:
-            name=info["file"]
-            if name != Path(name).name or not name.endswith(".jsonl.gz.p7m"):
-                raise ValueError("Invalid manifest filename")
-            month=name[:7]
-            if month < start[:7] or month > end[:7]:
-                continue
-            cipher=DATA/name
-            if sha256(cipher) != info["sha256"]:
-                raise ValueError("Dataset checksum mismatch: "+name)
-            clear=d/"month.gz"
-            try:
-                subprocess.run(["openssl","cms","-decrypt","-binary","-inform","DER","-in",str(cipher),"-recip",str(CERT),"-inkey",str(key),"-out",str(clear)],check=True,capture_output=True)
-                count=0
-                with gzip.open(clear,"rt",encoding="utf-8") as f:
-                    for line in f:
-                        row=json.loads(line)
-                        rid=row["race_id"]
-                        if rid in seen:
-                            raise ValueError("Duplicate race ID")
-                        seen.add(rid)
-                        day=date.fromisoformat(row["features"]["race"]["race_date"])
-                        if day.isoformat()[:7] != month:
-                            raise ValueError("Month mismatch")
-                        if row["price_phase"]!="final" or not row["final_odds"] or not row["labels"]["payout_yen"]:
-                            raise ValueError("Missing complete-record fields")
-                        count+=1
-                        if first<=day<=last:
-                            yield row
-                if count!=info["races"]:
-                    raise ValueError("Monthly count mismatch")
-            finally:
-                clear.unlink(missing_ok=True)
+def iter_races(start="2021-01-01",end="2026-10-31"):
+    _,excluded=_verified()
+    for row in raw.iter_races(start,end):
+        if row["race_id"] not in excluded:yield normalize_row(row)
 
 def main():
-    p=argparse.ArgumentParser(description=NAME)
-    p.add_argument("--verify",action="store_true")
-    args=p.parse_args()
-    m=manifest()
-    summary={"name":NAME,"complete_races":m["complete_races"],"market_counts":m["market_counts"]}
-    if args.verify:
-        from collections import Counter
-        counts=Counter();n=0
-        for row in iter_races():
-            n+=1;counts.update(row["final_odds"].keys())
-        if n!=m["complete_races"] or dict(counts)!=m["market_counts"]:
-            raise ValueError("Decoded count mismatch")
-        summary["verified_decrypted_races"]=n
-    print(json.dumps(summary,ensure_ascii=False))
-if __name__=="__main__":
-    main()
+    p=argparse.ArgumentParser(description=NAME);p.add_argument("--verify",action="store_true");a=p.parse_args()
+    m=manifest();out={"name":NAME,"schema_version":VERSION,"complete_races":m["complete_races"],"market_counts":m["market_counts"]}
+    if a.verify:
+        n=0;c=Counter()
+        for row in iter_races():n+=1;c.update(row["final_odds"])
+        assert n==m["complete_races"] and dict(c)==m["market_counts"]
+        out["verified_decrypted_races"]=n
+    print(json.dumps(out,ensure_ascii=False))
+if __name__=="__main__":main()
