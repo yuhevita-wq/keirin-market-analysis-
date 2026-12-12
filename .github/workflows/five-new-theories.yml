@@ -1,0 +1,73 @@
+name: Five new academic theories - all seven markets
+on:
+  push:
+    branches: [research/five-new-theories-20261212]
+    paths:
+      - 'five_new_theories.py'
+      - 'summarize_five_new.py'
+      - '.github/workflows/five-new-theories.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        market: [2shatan, 2shafuku, wide, 3renpuku, 3rentan, 2wakutan, 2wakufuku]
+    env:
+      OPENBLAS_NUM_THREADS: '1'
+      OMP_NUM_THREADS: '1'
+      MKL_NUM_THREADS: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install numpy scipy
+      - name: Compile and synthetic tests
+        run: |
+          python -m py_compile five_new_theories.py summarize_five_new.py
+          python five_new_theories.py --smoke
+      - name: Independent model fitting and historical evaluation
+        env:
+          KEIRIN_SEVEN_BET_PRIVATE_KEY_PEM: ${{ secrets.KEIRIN_SEVEN_BET_PRIVATE_KEY_PEM }}
+        run: python -u five_new_theories.py --market "${{ matrix.market }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: five-theories-${{ matrix.market }}
+          path: five-theories-output/*.json
+          if-no-files-found: error
+  summarize:
+    if: ${{ always() }}
+    needs: compare
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: five-theories-*
+          path: five-theories-artifacts
+      - run: python summarize_five_new.py
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() }}
+        with:
+          name: five-theories-aggregate
+          path: five-theories-results/
+          if-no-files-found: error
+      - name: Save aggregate reports
+        if: ${{ always() }}
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add five-theories-results/
+          git commit -m 'Save five theory research reports [skip ci]'
+          git push origin HEAD:refs/heads/research/five-new-theories-20261212
