@@ -1,0 +1,71 @@
+name: Fifteen academic theories half-year evaluation
+on:
+  push:
+    branches: [research/fifteen-theories-halfyear-20261212]
+    paths:
+      - 'fifteen_theories.py'
+      - 'summarize_fifteen.py'
+      - '.github/workflows/fifteen-theories.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        method: [hodge, ising, dpp, blade_chest, shin, rank_centrality, trueskill, mallows, cdm, dirichlet, information_projection, yager, sparsemax, dma, dro, market_projection_control]
+    env:
+      OPENBLAS_NUM_THREADS: '1'
+      OMP_NUM_THREADS: '1'
+      MKL_NUM_THREADS: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install numpy scipy trueskill
+      - name: Compile and geometry smoke checks
+        run: |
+          python -m py_compile fifteen_theories.py summarize_fifteen.py
+          python fifteen_theories.py --smoke
+      - name: Full chronological independent experiment
+        env:
+          KEIRIN_SEVEN_BET_PRIVATE_KEY_PEM: ${{ secrets.KEIRIN_SEVEN_BET_PRIVATE_KEY_PEM }}
+        run: python -u fifteen_theories.py --method "${{ matrix.method }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: theory-${{ matrix.method }}
+          path: fifteen-output/*.json
+          if-no-files-found: error
+  summarize:
+    if: ${{ always() }}
+    needs: compare
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install numpy scipy
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: theory-*
+          path: fifteen-artifacts
+      - run: python summarize_fifteen.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fifteen-theories-aggregate
+          path: fifteen-results/
+      - name: Publish only aggregate reports
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add fifteen-results/
+          git commit -m 'Save fifteen-theory independent half-year reports [skip ci]'
+          git push origin HEAD:refs/heads/research/fifteen-theories-halfyear-20261212
