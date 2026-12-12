@@ -1,0 +1,71 @@
+name: Second 15 academic theories across all seven markets
+on:
+  push:
+    branches: [research/second-fifteen-theories-20261212]
+    paths:
+      - 'second_theories.py'
+      - 'summarize_second.py'
+      - '.github/workflows/second-theories.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        method: [discounted_harville, henery_normal, extended_pl, rank_logit, prelec, longshot_context, elimination_aspects, consideration_sets, beta_calibration, venn_abers, hypergraph, aitchison, mixture_pl, cross_nested_logit, beta_linear_pool]
+    env:
+      OPENBLAS_NUM_THREADS: '1'
+      OMP_NUM_THREADS: '1'
+      MKL_NUM_THREADS: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install numpy scipy
+      - name: Compile and synthetic unit tests
+        run: |
+          python -m py_compile second_theories.py summarize_second.py
+          python second_theories.py --smoke
+      - name: Complete chronological test
+        env:
+          KEIRIN_SEVEN_BET_PRIVATE_KEY_PEM: ${{ secrets.KEIRIN_SEVEN_BET_PRIVATE_KEY_PEM }}
+        run: python -u second_theories.py --method "${{ matrix.method }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: second-theory-${{ matrix.method }}
+          path: fifteen-output/*.json
+          if-no-files-found: error
+  summarize:
+    if: ${{ always() }}
+    needs: compare
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install numpy scipy
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: second-theory-*
+          path: second-artifacts
+      - run: python summarize_second.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: second-theories-aggregate
+          path: second-theories-results/
+      - name: Publish aggregate reports only
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add second-theories-results/
+          git commit -m 'Save second academic theory comparison [skip ci]'
+          git push origin HEAD:refs/heads/research/second-fifteen-theories-20261212
