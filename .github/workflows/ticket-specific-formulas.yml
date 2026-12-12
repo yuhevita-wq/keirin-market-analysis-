@@ -1,0 +1,74 @@
+name: Ticket-specific formulas and adaptive formation study
+on:
+  push:
+    branches: [research/ticket-specific-formulas-20261212]
+    paths:
+      - 'ticket_specific_formulas.py'
+      - 'summarize_ticket_specific.py'
+      - '.github/workflows/ticket-specific-formulas.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        market: [2shatan, 2shafuku, wide, 3renpuku, 3rentan, 2wakutan, 2wakufuku]
+    env:
+      OPENBLAS_NUM_THREADS: '1'
+      OMP_NUM_THREADS: '1'
+      MKL_NUM_THREADS: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install numpy scipy
+      - name: Compile and synthetic formation tests
+        run: |
+          python -m py_compile ticket_specific_formulas.py summarize_ticket_specific.py
+          python ticket_specific_formulas.py --smoke
+      - name: Fit ticket-native models and chronological replay
+        env:
+          KEIRIN_SEVEN_BET_PRIVATE_KEY_PEM: ${{ secrets.KEIRIN_SEVEN_BET_PRIVATE_KEY_PEM }}
+        run: python -u ticket_specific_formulas.py --market "${{ matrix.market }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ticket-specific-${{ matrix.market }}
+          path: ticket-specific-output/*.json
+          if-no-files-found: error
+  summarize:
+    if: ${{ always() }}
+    needs: compare
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: ticket-specific-*
+          path: ticket-specific-artifacts
+      - name: Aggregate and verify seven markets
+        run: python summarize_ticket_specific.py
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() }}
+        with:
+          name: ticket-specific-aggregate
+          path: ticket-specific-results/
+          if-no-files-found: error
+      - name: Save aggregate research report
+        if: ${{ always() }}
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add ticket-specific-results/
+          git commit -m 'Save ticket-specific formation research aggregates [skip ci]'
+          git push origin HEAD:refs/heads/research/ticket-specific-formulas-20261212
