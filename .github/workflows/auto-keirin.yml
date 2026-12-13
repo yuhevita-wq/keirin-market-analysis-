@@ -1,0 +1,67 @@
+name: Keirin continuous research
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/auto-keirin.yml', 'auto_keirin/**']
+  schedule:
+    - cron: '23 */6 * * *'
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: keirin-auto-v1
+  cancel-in-progress: false
+jobs:
+  learn:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: auto_keirin
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          path: archive
+          ref: 5e5ec015cb83d080d211423da05d4958def52919
+          sparse-checkout: |
+            dataset
+            odds-v2-audit
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install numpy==2.2.6 scikit-learn==1.7.2
+      - name: Restore trial history
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git init -b auto-keirin-history history
+          cd history
+          git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          gh auth setup-git
+          git ls-remote --heads origin refs/heads/auto-keirin-history > "$RUNNER_TEMP/ref"
+          if test -s "$RUNNER_TEMP/ref"; then
+            git fetch --depth=1 origin auto-keirin-history
+            git merge --ff-only FETCH_HEAD
+            test -f trial-0000001.json
+          fi
+      - name: Train and compare
+        env:
+          KEIRIN_SEVEN_BET_PRIVATE_KEY_PEM: ${{ secrets.KEIRIN_SEVEN_BET_PRIVATE_KEY_PEM }}
+          PYTHONPATH: archive
+          OMP_NUM_THREADS: '2'
+          OPENBLAS_NUM_THREADS: '1'
+        run: python -u auto_keirin/train.py
+      - name: Save aggregate statistics only
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd history
+          cat README.md >> "$GITHUB_STEP_SUMMARY"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add README.md *.json
+          git commit -m "Trial $GITHUB_RUN_ID [skip ci]"
+          git push origin HEAD:refs/heads/auto-keirin-history
