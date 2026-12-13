@@ -1,0 +1,85 @@
+name: Intrinsic ticket-set efficiency frontiers
+on:
+  push:
+    branches: [research/set-efficiency-frontier-20261213]
+    paths: ['.github/workflows/set-efficiency-frontier.yml','set_efficiency_frontier.py']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  OPENBLAS_NUM_THREADS: '1'
+  OMP_NUM_THREADS: '1'
+  MKL_NUM_THREADS: '1'
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install numpy scipy trueskill
+      - run: python -m py_compile set_efficiency_frontier.py && python set_efficiency_frontier.py --smoke
+      - name: Verify ordered odds archive
+        env:
+          KEIRIN_SEVEN_BET_PRIVATE_KEY_PEM: ${{ secrets.KEIRIN_SEVEN_BET_PRIVATE_KEY_PEM }}
+        run: python -u keirin_data.py --verify
+  research:
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        market: [3rentan, 2shatan, 3renpuku, 2shafuku, 2wakutan, 2wakufuku, wide]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install numpy scipy trueskill
+      - name: Calculate set efficiency without outcome leakage
+        env:
+          KEIRIN_SEVEN_BET_PRIVATE_KEY_PEM: ${{ secrets.KEIRIN_SEVEN_BET_PRIVATE_KEY_PEM }}
+        run: python -u set_efficiency_frontier.py --market "${{ matrix.market }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: efficiency-${{ matrix.market }}
+          path: set-efficiency-output/*.json
+          if-no-files-found: error
+          retention-days: 90
+  summary:
+    needs: research
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: efficiency-*
+          merge-multiple: true
+          path: efficiency-results
+      - name: Verify all markets and retain every policy
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          d=Path('efficiency-results')
+          assert {p.stem for p in d.glob('*.json')}=={'3rentan','2shatan','3renpuku','2shafuku','2wakutan','2wakufuku','wide'}
+          result={}
+          for p in d.glob('*.json'):
+              r=json.loads(p.read_text())
+              assert r['archive_races']==83588 and len(r['models'])==4
+              result[p.stem]={}
+              for m,v in r['models'].items():
+                  assert all(len(a)==14 for a in v['periods'].values())
+                  result[p.stem][m]={'periods':v['periods'],'probability_audit':v['probability_audit']}
+          (d/'summary.json').write_text(json.dumps(result,ensure_ascii=False))
+          print('ALL_SEVEN_MARKETS_COMPLETE')
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: efficiency-complete
+          path: efficiency-results/
+          if-no-files-found: error
+          retention-days: 90
