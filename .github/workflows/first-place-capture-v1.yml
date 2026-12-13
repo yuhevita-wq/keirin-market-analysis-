@@ -1,0 +1,77 @@
+name: First Place Capture V1 - from scratch
+on:
+  push:
+    branches: ['research/first-place-capture-v1']
+    paths:
+      - 'research/first_place_capture_v1/**'
+      - '.github/workflows/first-place-capture-v1.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: first-place-capture-v1
+  cancel-in-progress: false
+jobs:
+  train:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      OMP_NUM_THREADS: '2'
+      OPENBLAS_NUM_THREADS: '2'
+      MKL_NUM_THREADS: '2'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /research/first_place_capture_v1/
+            /data/rider_condition_2025_202610_full/
+            /data/2025/**/entries.csv
+            /data/2026_h1/**/entries.csv
+            /data/2026_future_block1/**/entries.csv
+            /data/a_class_12/**/entries.csv
+            /data/a3_challenge/**/entries.csv
+            /data/rider_condition_2026_backfill/**/entries.csv
+            /data/rider_condition_gap_2026/**/entries.csv
+            /data/grade_races/**/*.zip
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install independent research dependencies
+        run: python -m pip install numpy==2.2.6 pandas==2.2.3 scipy==1.15.3 scikit-learn==1.6.1
+      - name: Compile and train from source
+        run: |
+          python -m py_compile research/first_place_capture_v1/train.py
+          python -u research/first_place_capture_v1/train.py
+      - name: Check independently held-out outputs
+        run: |
+          python - <<'PY'
+          import json,pandas as pd
+          from pathlib import Path
+          p=Path('results/first_place_capture_v1')
+          s=json.loads((p/'summary.json').read_text())
+          d=pd.read_csv(p/'holdout_predictions.csv.gz',dtype={'race_id':str})
+          assert d.date.min()>='2026-07-01' and d.date.max()<='2026-10-31'
+          assert not d.duplicated(['target_coverage','race_id']).any()
+          for k,v in s['chosen_by_validation'].items():
+              x=d[d.target_coverage==float(k)]
+              assert len(x)==v['test']['races']
+              assert x.selected.sum()==v['test']['selected']
+              assert x.loc[x.selected,'winner_hit'].sum()==v['test']['hits']
+          print('VERIFIED',len(d),'holdout decisions')
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: first-place-capture-v1-results
+          path: results/first_place_capture_v1/
+          if-no-files-found: error
+      - name: Commit research outputs on isolated branch
+        if: github.ref == 'refs/heads/research/first-place-capture-v1'
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add --sparse -f results/first_place_capture_v1/
+          git commit -m 'research results: frozen single-winner capture v1'
+          git push origin HEAD:research/first-place-capture-v1
