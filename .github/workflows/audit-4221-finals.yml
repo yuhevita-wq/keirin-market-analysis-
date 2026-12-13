@@ -1,0 +1,95 @@
+name: Audit every stored graded 4221 final
+on:
+  push:
+    branches: [research/4221-finals-audit-20261213]
+    paths: ['.github/workflows/audit-4221-finals.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Scan original archives and supplemental race tables
+        run: |
+          python - <<'PY'
+          import csv, gzip, io, json, re, unicodedata, zipfile, collections, pathlib
+          root=pathlib.Path('data')
+          norm=lambda s:unicodedata.normalize('NFKC',str(s or '')).strip()
+          def rows(raw):
+              return list(csv.DictReader(io.TextIOWrapper(raw,encoding='utf-8-sig',newline='')))
+          races=collections.defaultdict(list); results=collections.defaultdict(list); entries=collections.defaultdict(list); errors=[]; sources=[]
+          def load(rs,es,ss,source,grade_hint=''):
+              ids=set()
+              for r in rs:
+                  grade=norm(r.get('meeting_grade')).upper() or grade_hint
+                  typ=norm(r.get('race_type'))
+                  if grade not in ('G1','G2','G3','GI','GII','GIII') or '決勝' not in typ or re.search('女子|ガールズ|ガ決|L級',typ): continue
+                  if not r.get('race_id'):continue
+                  rid=r['race_id'];ids.add(rid)
+                  races[rid].append((r,source,grade))
+              for e in es:
+                  if e.get('race_id') in ids:entries[e['race_id']].append(e)
+              by=collections.defaultdict(list)
+              for s in ss:
+                  if s.get('race_id') in ids:by[s['race_id']].append(s)
+              for rid,s in by.items():results[rid].append(s)
+              sources.append([source,len(rs),len(ids)])
+          for p in sorted((root/'grade_races').rglob('*.zip')):
+              try:
+                  with zipfile.ZipFile(p) as z:
+                      def read(name):
+                          ns=[n for n in z.namelist() if n.rsplit('/',1)[-1]==name]
+                          if len(ns)!=1:raise ValueError((name,ns))
+                          with z.open(ns[0]) as f:return rows(f)
+                      load(read('races.csv'),read('entries.csv'),read('results.csv'),str(p),'G3' if '/g3/' in str(p) else '')
+              except Exception as e:errors.append([str(p),repr(e)])
+          for p in sorted(set(root.rglob('races.csv'))|set(root.rglob('races.csv.gz'))):
+              if 'all_classes' in p.parts:continue
+              try:
+                  def rd(q):
+                      if not q.exists():return []
+                      with (gzip.open(q,'rb') if q.suffix=='.gz' else q.open('rb')) as f:return rows(f)
+                  ext='.csv.gz' if p.suffix=='.gz' else '.csv'
+                  rs=rd(p)
+                  if not any(norm(r.get('meeting_grade')).upper() in ('G1','G2','G3','GI','GII','GIII') and '決勝' in norm(r.get('race_type')) for r in rs):continue
+                  load(rs,rd(p.with_name('entries'+ext)),rd(p.with_name('results'+ext)),str(p))
+              except Exception as e:errors.append([str(p),repr(e)])
+          hits=[];excluded=[];counts=collections.Counter()
+          for rid,versions in sorted(races.items()):
+              valid={}
+              for r,src,g in versions:
+                  line=norm(r.get('predicted_line_formation'))
+                  if not re.fullmatch(r'[1-9](?:-[1-9])*(?:/[1-9](?:-[1-9])*)*',line):continue
+                  groups=[x.split('-') for x in line.split('/')]
+                  flat=sum(groups,[])
+                  if len(flat)!=len(set(flat)):continue
+                  if norm(r.get('entry_count'))!=str(len(flat)):continue
+                  key=tuple(sorted(tuple(x) for x in groups))
+                  valid[key]=(r,src,g,groups)
+              if len(valid)!=1:
+                  excluded.append([rid,'missing/invalid or conflicting formation',len(valid),versions[0][0].get('race_date'),versions[0][0].get('track')]);continue
+              r,src,g,groups=next(iter(valid.values()))
+              shape=''.join(map(str,sorted(map(len,groups),reverse=True)))
+              counts[shape]+=1
+              if shape!='4221':continue
+              names={}
+              for e in entries[rid]:
+                  n=e.get('rider_name') or e.get('player_name') or e.get('name')
+                  if n:names[e.get('car_no')]=n
+              tops=set()
+              for ss in results[rid]:
+                  t=tuple(tuple(sorted(x.get('car_no','') for x in ss if norm(x.get('finish_position'))==str(k))) for k in [1,2,3])
+                  if all(t):tops.add(t)
+              hits.append(dict(race_id=rid,date=r.get('race_date'),track=r.get('track'),grade=g,race_no=r.get('race_no'),line=groups,names=names,top3=sorted(tops),source=src,url=r.get('source_url')))
+          report=dict(unique_graded_finals=len(races),valid_shapes=dict(counts),matches=len(hits),excluded=excluded,errors=errors,sources=sources,rows=hits)
+          pathlib.Path('4221-report.json').write_text(json.dumps(report,ensure_ascii=False,indent=2))
+          print('AUDIT_SUMMARY',json.dumps({k:v for k,v in report.items() if k not in ('rows','sources','excluded')},ensure_ascii=False))
+          print('EXCLUDED_COUNT',len(excluded))
+          for r in hits:print('MATCH',json.dumps(r,ensure_ascii=False))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: 4221-report
+          path: 4221-report.json
