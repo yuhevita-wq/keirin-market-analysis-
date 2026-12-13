@@ -1,0 +1,83 @@
+name: Set-valued ticket conversion - seven-market study
+on:
+  push:
+    branches: [research/set-valued-conversion-20261213]
+    paths: ['.github/workflows/set-valued-conversion.yml','set_valued_conversion.py']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  OPENBLAS_NUM_THREADS: '1'
+  OMP_NUM_THREADS: '1'
+  MKL_NUM_THREADS: '1'
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install numpy scipy trueskill
+      - run: python -m py_compile set_valued_conversion.py && python set_valued_conversion.py --smoke
+      - name: Verify corrected canonical archive
+        env:
+          KEIRIN_SEVEN_BET_PRIVATE_KEY_PEM: ${{ secrets.KEIRIN_SEVEN_BET_PRIVATE_KEY_PEM }}
+        run: python -u keirin_data.py --verify
+  research:
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        market: [3rentan, 2shatan, 3renpuku, 2shafuku, 2wakutan, 2wakufuku, wide]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install numpy scipy trueskill
+      - name: Compare all decision rules with fixed predictors
+        env:
+          KEIRIN_SEVEN_BET_PRIVATE_KEY_PEM: ${{ secrets.KEIRIN_SEVEN_BET_PRIVATE_KEY_PEM }}
+        run: python -u set_valued_conversion.py --market "${{ matrix.market }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: set-conversion-${{ matrix.market }}
+          path: set-conversion-output/*.json
+          if-no-files-found: error
+          retention-days: 90
+  summary:
+    needs: research
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: set-conversion-*
+          merge-multiple: true
+          path: set-conversion-results
+      - name: Check full seven-market coverage
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          d=Path('set-conversion-results')
+          expected={'3rentan','2shatan','3renpuku','2shafuku','2wakutan','2wakufuku','wide'}
+          assert {p.stem for p in d.glob('*.json')}==expected
+          out={}
+          for p in d.glob('*.json'):
+              r=json.loads(p.read_text())
+              assert r['archive_races']==83588 and set(r['models'])=={'market','kliep','aitchison','decision_focused'}
+              out[p.stem]={m:{'validation_pareto':v['validation_pareto'],'validation_risk':v['validation_risk'],'validation_epsilon_constraints':v['validation_epsilon_constraints'],'periods':{k:{n:len(x) for n in ['policy_count']} for k,x in v['periods'].items()}} for m,v in r['models'].items()}
+          (d/'manifest.json').write_text(json.dumps(out,indent=2,ensure_ascii=False))
+          print('ALL_SEVEN_MARKETS_COMPLETE',flush=True)
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: set-conversion-complete
+          path: set-conversion-results/
+          if-no-files-found: error
+          retention-days: 90
