@@ -55,15 +55,10 @@ def extract():
 import hashlib
 frozen=B/"frozen_predictions.csv.gz"
 digest=hashlib.sha256(frozen.read_bytes()).hexdigest()
-P=pd.read_csv(frozen,dtype={"race_id":str,"method":"category"},usecols=["method","race_id","date","car","y","stage","cls","grade"])
-assert not P.duplicated(["method","race_id"]).any()
 winner={k:next(iter(v[1])) for k,v in outcomes.items()}
-assert (P.car.eq(P.race_id.map(winner)).astype(int)==P.y).all()
 table=extract()
-wide=table.pivot(index="race_id",columns="ticket",values="odds")
-P=P.join(wide,on="race_id",validate="many_to_one")
+wide=table.pivot(index="race_id",columns="ticket",values="odds").reindex(columns=["exacta","trifecta"])
 U=U.join(wide,on="race_id",validate="one_to_one")
-P["period"]=np.where(P.date<"2026-07-01","validation","test")
 U["period"]=np.where(U.date<"2026-07-01","validation","test")
 def metrics(g,den):
     n=len(g);hit=g[g.y==1];both=g.dropna(subset=["exacta","trifecta"]);bh=both[both.y==1]
@@ -85,10 +80,23 @@ den=U.groupby("period").size().to_dict()
 rules=json.loads((B/"rulebook.json").read_text())
 lookup={r["method"]:r for r in rules}
 rows=[]
-for (method,period),g in P.groupby(["method","period"],observed=True):
-    r=lookup[str(method)]
-    rows.append({"method":str(method),"family":r["family"],"period":period,**metrics(g,den[period])})
+def process(p):
+    assert not p.duplicated(["method","race_id"]).any()
+    assert (p.car.eq(p.race_id.map(winner)).astype(int)==p.y).all()
+    p=p.join(wide,on="race_id",validate="many_to_one")
+    p["period"]=np.where(p.date<"2026-07-01","validation","test")
+    for (method,period),g in p.groupby(["method","period"],sort=False):
+        r=lookup[str(method)]
+        rows.append({"method":str(method),"family":r["family"],"period":period,**metrics(g,den[period])})
+carry=None
+for p in pd.read_csv(frozen,dtype={"race_id":str,"method":str},chunksize=250000):
+    if carry is not None:p=pd.concat([carry,p],ignore_index=True)
+    end=p.method.iloc[-1]
+    carry=p[p.method==end].copy()
+    process(p[p.method!=end])
+if carry is not None:process(carry)
 A=pd.DataFrame(rows)
+assert not A.duplicated(["method","period"]).any()
 A.to_csv(O/"all_rule_results.csv.gz",index=False,compression="gzip")
 V=A[A.period=="validation"].copy();T=A[A.period=="test"].copy()
 # Prespecified minimum paired sample for comparing payout distributions.
