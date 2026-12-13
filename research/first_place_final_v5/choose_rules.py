@@ -51,11 +51,15 @@ def matches(d,rules):
         cols=list(dict.fromkeys(["race_id","date","car","y",*fs]))
         x=e.loc[(e[list(fs)]!="unknown").all(axis=1),cols]
         x=x.loc[~x.duplicated(["race_id",*fs],keep=False)]
-        spec=pd.DataFrame([{"method":r["method"],**r["conditions"]} for r in rr])
+        # "method" is also a pre-race feature (dominant winning style).
+        # Never overwrite it with the rule identifier.
+        spec=pd.DataFrame([{"rule_id":r["method"],**r["conditions"]} for r in rr])
+        assert "rule_id" not in fs
         assert not spec.duplicated(list(fs)).any()
         z=x.merge(spec,on=list(fs),how="inner",validate="many_to_one")
-        if len(z):records.append(z[["method","race_id","date","car","y"]])
-    p=pd.concat(records,ignore_index=True)
+        if len(z):records.append(z[["rule_id","race_id","date","car","y"]].rename(columns={"rule_id":"method"}))
+    p=pd.concat(records,ignore_index=True) if records else pd.DataFrame(columns=["method","race_id","date","car","y"])
+    assert set(p.method)<=set(r["method"] for r in rules)
     assert not p.duplicated(["method","race_id"]).any()
     return p
 def rankpct(x):
@@ -76,7 +80,23 @@ def candidate_screen(V):
     par=pd.read_csv(SOURCE/"validation_pareto_holdout.csv.gz",usecols=["method"])
     chosen.update(par.method)
     return V[V.method.isin(chosen)].copy()
+def self_test():
+    # Two competing styles, two families, same race: each ID remains distinct.
+    d=pd.DataFrame([
+        {"race_id":"A","date":"2026-01-01","car":1,"y":1,"role":"lead","method":"escape","score_rank":"1"},
+        {"race_id":"A","date":"2026-01-01","car":2,"y":0,"role":"lead","method":"sprint","score_rank":"2"},
+        {"race_id":"B","date":"2026-01-02","car":1,"y":0,"role":"lead","method":"escape","score_rank":"1"},
+        {"race_id":"B","date":"2026-01-02","car":2,"y":1,"role":"lead","method":"escape","score_rank":"2"}])
+    rules=[
+        {"method":"rule_escape","family":"lead_pressure","conditions":{"role":"lead","method":"escape"}},
+        {"method":"rule_sprint","family":"lead_pressure","conditions":{"role":"lead","method":"sprint"}},
+        {"method":"rule_rank","family":"different_strengths","conditions":{"role":"lead","score_rank":"1"}}]
+    p=matches(d,rules)
+    assert set(zip(p.method,p.race_id,p.car))=={("rule_escape","A",1),("rule_sprint","A",2),("rule_rank","A",1),("rule_rank","B",1)}
+    print("SELF TEST PASSED: style / rule-ID separation and singleton matching",flush=True)
+
 def main():
+    self_test()
     results=pd.read_csv(SOURCE/"all_rule_results.csv.gz")
     V=results[results.period=="validation"].copy()
     del results
