@@ -150,7 +150,9 @@ def run():
     days,audit=load()
     d,u=frame(days);u=u.drop_duplicates("race_id");assert len(u)==d.race_id.nunique()
     assert (d.groupby("race_id").y.sum()==1).all()
-    allpred=[];rules=[];ncomb=0
+    rules=[];ncomb=0;written=0
+    frozen=OUT/"frozen_predictions.csv.gz"
+    if frozen.exists():frozen.unlink()
     # For each family, anchor the first feature (role, stage, or spread) and
     # enumerate all 2-,3-,4-attribute conditions with observed training support.
     for fam,fields in FAMILIES.items():
@@ -159,7 +161,7 @@ def run():
             for extra in itertools.combinations(fields[1:],k-1):
                 fs=[fields[0],*extra];ncomb+=1
                 # Unknown never means solo or a real condition.
-                x=eligible.loc[(eligible[fs]!="unknown").all(axis=1),["race_id","date","car","name","y","cls","stage","grade",*dict.fromkeys(fs)]].copy()
+                x=eligible.loc[(eligible[fs]!="unknown").all(axis=1),list(dict.fromkeys(["race_id","date","car","name","y","cls","stage","grade",*fs]))].copy()
                 # A rule is only actionable if a single rider satisfies it.
                 x=x.loc[~x.duplicated(["race_id",*fs],keep=False)]
                 tr=x[x.date<TRAIN_END]
@@ -169,6 +171,7 @@ def run():
                 if stat.empty:continue
                 fu=x[x.date>=TRAIN_END].merge(stat,on=fs,how="inner",validate="many_to_one")
                 if fu.empty:continue
+                batch=[]
                 for vals,g in fu.groupby(fs,sort=False,observed=True):
                     if not isinstance(vals,tuple):vals=(vals,)
                     v=g[g.date<VAL_END];t=g[g.date>=VAL_END]
@@ -176,13 +179,16 @@ def run():
                     condition=dict(zip(fs,map(str,vals)))
                     key=fam+":"+hashlib.sha1(json.dumps(condition,sort_keys=True).encode()).hexdigest()[:12]
                     rules.append(dict(method=key,family=fam,conditions=condition,train_selected=int(g["size"].iloc[0]),train_hits=int(g["sum"].iloc[0])))
-                    allpred.append(g[["race_id","date","car","name","y","cls","stage","grade"]].assign(method=key,confidence=np.nan))
+                    batch.append(g[["race_id","date","car","y"]].assign(method=key))
+                if batch:
+                    p=pd.concat(batch,ignore_index=True)
+                    assert not p.duplicated(["method","race_id"]).any()
+                    p.to_csv(frozen,index=False,compression="gzip",mode="a",header=written==0)
+                    written+=len(p)
         print("rules",fam,len(rules),flush=True)
-    p=pd.concat(allpred,ignore_index=True)
-    assert not p.duplicated(["method","race_id"]).any()
-    p.to_csv(OUT/"frozen_predictions.csv.gz",index=False,compression="gzip")
+    assert written>0 and len({r["method"] for r in rules})==len(rules)
     u.to_csv(OUT/"race_universe.csv.gz",index=False,compression="gzip")
     (OUT/"rulebook.json").write_text(json.dumps(rules,ensure_ascii=False,indent=2))
     (OUT/"prediction_protocol.json").write_text(json.dumps({"raw_audit":dict(audit),"families":FAMILIES,"role_filters":{k:sorted(v) for k,v in ROLE_FILTERS.items()},"attribute_combinations":ncomb,"rules":len(rules),"train_support_min":60,"validation_support_min":30,"odds_used":False,"payout_used":False,"train_period":[TRAIN_START,"2025-12-31"],"validation_period":[TRAIN_END,"2026-06-30"],"comparison_period":[VAL_END,"2026-10-31"]},ensure_ascii=False,indent=2))
-    print("FROZEN",len(rules),"rules",len(p),"predictions",flush=True)
+    print("FROZEN",len(rules),"rules",written,"predictions",flush=True)
 if __name__=="__main__":run()
