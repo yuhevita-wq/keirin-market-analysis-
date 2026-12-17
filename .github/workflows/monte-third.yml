@@ -1,0 +1,37 @@
+name: Monte unobserved and preclose sample
+on:
+  push:
+    branches: [research/monte-pair-replay-20261217]
+    paths: [.github/workflows/monte-third.yml]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  sample:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            monte-third.b64
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 49952108204
+          name: race-sample
+          github-token: ${{ github.token }}
+      - run: |
+          pip install requests beautifulsoup4 lxml
+          base64 -d monte-third.b64 > sample.zip
+          unzip -oq sample.zip
+          
+          python -u remaining.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: race-sample
+          path: |
+            third.gz
+            remaining.gz
+          retention-days: 2
