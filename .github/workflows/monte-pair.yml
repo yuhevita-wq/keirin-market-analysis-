@@ -1,0 +1,29 @@
+name: Monte pair model audit
+on:
+  push:
+    branches: [research/monte-pair-replay-20261217]
+    paths: [monte_rebuild.py, .github/workflows/monte-pair.yml]
+permissions:
+  contents: write
+jobs:
+  model:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install numpy==2.3.5 scikit-learn==1.8.0 pandas==2.2.3
+      - run: python monte_rebuild.py
+        env:
+          KEIRIN_SEVEN_BET_PRIVATE_KEY_PEM: ${{ secrets.KEIRIN_SEVEN_BET_PRIVATE_KEY_PEM }}
+          OMP_NUM_THREADS: '2'
+          OPENBLAS_NUM_THREADS: '1'
+      - name: Save model parameters and comparison hashes only
+        run: |
+          git config user.name github-actions
+          git config user.email github-actions[bot]@users.noreply.github.com
+          git add -f monte-out/*.json
+          git commit -m "Save Monte model parameters and replay digests"
+          git push origin HEAD:research/monte-pair-replay-20261217
