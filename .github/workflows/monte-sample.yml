@@ -1,0 +1,30 @@
+name: Monte unobserved and preclose sample
+on:
+  push:
+    branches: [research/monte-pair-replay-20261217]
+    paths: [.github/workflows/monte-sample.yml]
+permissions:
+  contents: read
+jobs:
+  sample:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            monte-input.b64
+          sparse-checkout-cone-mode: false
+      - run: |
+          pip install requests beautifulsoup4 lxml
+          base64 -d monte-input.b64 > sample.zip
+          unzip -oq sample.zip
+          python -u collect.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: race-sample
+          path: |
+            today.gz
+            2026-11-01.gz
+          retention-days: 2
