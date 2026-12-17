@@ -1,0 +1,63 @@
+name: Monte mobile UI check
+on:
+  push:
+    branches: [research/monte-pair-replay-20261217]
+    paths: [.github/workflows/monte-ui-2.yml]
+permissions: {}
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          pip install playwright
+          python -u - <<'PY'
+          from playwright.sync_api import sync_playwright
+          from urllib.parse import parse_qs,urlparse
+          import shutil
+          with sync_playwright() as s:
+           b=s.chromium.launch(executable_path=shutil.which('google-chrome'),args=['--no-sandbox'])
+           p=b.new_page(viewport={'width':360,'height':780},timezone_id='Asia/Tokyo')
+           p.set_default_timeout(9000)
+           p.on('pageerror',lambda x:print('PAGE ERROR',x))
+           def respond(route):
+            q=parse_qs(urlparse(route.request.url).query)
+            r={'id':'4720261215030009','slug':'matsusaka'}
+            if 'result' in q:v={'wins':{'3-7':440}}
+            elif 'id' not in q:v={'races':[r]}
+            else:v=dict(deadline='23:59',stamp='2026-12-17T10:00:00+09:00',lines=[[1,2],[3,7],[4,5,6]],names={'3':'テスト','7':'テスト'},key='3-7',orig='1-2',originalOdds=5,odds=4.4,score=.29,eligible=True)
+            route.fulfill(json=v)
+           p.route('**/api/day?*',respond)
+           p.goto('https://haruq-monte-lab.vercel.app/')
+           p.wait_for_timeout(1000)
+           print(p.locator('body').inner_text()[:530])
+           assert p.evaluate('document.documentElement.scrollWidth')<=360
+           assert p.locator('#floor').input_value()=='28'
+           p.select_option('#floor','30')
+           assert p.locator('#buy').count()==0
+           p.select_option('#floor','28')
+           p.click('#buy');p.click('#confirm button[type=button]')
+           assert p.evaluate('rows.length')==0
+           p.click('#buy');p.click('#confirm .go')
+           p.reload();p.wait_for_selector('#manual')
+           assert p.evaluate('rows.length')==1
+           p.click('#manual');p.select_option('#kind','miss');p.click('#confirm .go')
+           assert p.evaluate('acc.next')==500
+           p.click('#next');p.wait_for_timeout(300)
+           assert p.evaluate('acc.next')==500
+           p.click('#records');p.click('#revert');p.click('#confirm .go');p.click('#hist button')
+           assert p.evaluate('acc.next')==400
+           p.click('#today');p.click('#buy');p.click('#confirm .go')
+           p.evaluate('delta=86400000')
+           p.click('#check');p.wait_for_function('acc.hits===1')
+           assert p.evaluate('acc.paid')==1760 and p.evaluate('acc.set')==2
+           p.reload();p.wait_for_timeout(350)
+           assert p.evaluate('acc.hits')==1 and p.evaluate('acc.paid')==1760
+           p.unroute('**/api/day?*')
+           p.reload()
+           p.wait_for_function("cards.length>0 && cards.some(r=>r.key)",timeout=65000)
+           print('LIVE PAGE',p.locator('#info').inner_text(),p.locator('#view').inner_text()[:300])
+           assert p.evaluate('document.documentElement.scrollWidth')<=360
+           assert p.evaluate('acc.hits')==1
+           print('PASS mobile, threshold, cancel, persistence, manual, date carry, undo, automatic settlement, no duplicate')
+          PY
