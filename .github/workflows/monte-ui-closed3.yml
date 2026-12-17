@@ -1,0 +1,41 @@
+name: Monte mobile UI check
+on:
+  push:
+    branches: [research/monte-pair-replay-20261217]
+    paths: [.github/workflows/monte-ui-closed3.yml]
+permissions: {}
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          pip install playwright
+          python -u - <<'PY'
+          from playwright.sync_api import sync_playwright
+          from urllib.parse import parse_qs,urlparse
+          import shutil
+          with sync_playwright() as s:
+           b=s.chromium.launch(executable_path=shutil.which('google-chrome'),args=['--no-sandbox'])
+           p=b.new_page(viewport={'width':360,'height':780},timezone_id='Asia/Tokyo')
+           p.set_default_timeout(9000)
+           p.on('pageerror',lambda x:print('PAGE ERROR',x))
+           p.goto('https://haruq-monte-lab.vercel.app/')
+           p.evaluate("load('2026-10-02')")
+           p.wait_for_function("cards.some(x=>x.id==='8520260930030002')")
+           p.evaluate("choose(cards.find(x=>x.id==='8520260930030002'))")
+           p.wait_for_selector('.resultbox',timeout=30000)
+           print(p.locator('#view section').inner_text())
+           assert '確定オッズで再計算' in p.locator('#view').inner_text()
+           assert p.locator('.resultbox .win').inner_text()=='的中'
+           assert '370円' in p.locator('.resultbox').inner_text()
+           assert p.locator('#buy').count()==0
+           assert p.evaluate('rows.length===0&&acc.total===0&&acc.next===400&&acc.paid===0')
+           assert p.evaluate('document.documentElement.scrollWidth')<=360
+           p.evaluate("choose(cards.find(x=>x.id==='8320261001020002'))")
+           p.wait_for_selector('.resultbox .loss',timeout=30000)
+           print(p.locator('#view section').inner_text())
+           assert p.locator('.resultbox .loss').inner_text()=='不的中'
+           assert p.evaluate('rows.length===0&&acc.total===0&&acc.next===400&&acc.paid===0')
+           print('PASS closed race hit and miss, no accounting changes')
+          PY
