@@ -1,0 +1,25 @@
+name: Check available race days
+on:
+  push:
+    branches: [research/monte-pair-replay-20261217]
+    paths: [.github/workflows/monte-dates.yml]
+permissions: {}
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - run: |
+          python - <<'PY'
+          import urllib.request,re,time,datetime
+          print(datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=9))))
+          for d in ['2026/12/17','2026/11/01','2026/10/08']:
+           try:
+            r=urllib.request.urlopen('https://keirin.kdreams.jp/kaisai/'+d+'/',timeout=12)
+            ids=list(dict.fromkeys(re.findall('/racedetail/([0-9]{16})',r.read().decode('utf-8','replace'))))
+            print(d,len(ids),ids[:2])
+           except Exception as e:
+            print(d,str(e))
+            if getattr(e,'code',0)==429:break
+           time.sleep(1)
+          PY
