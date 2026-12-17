@@ -1,0 +1,68 @@
+name: Monte end-to-end replay 
+on:
+  push:
+    branches: [research/monte-pair-replay-20261217]
+    paths: [.github/workflows/monte-full.yml]
+permissions:
+  contents: read
+jobs:
+  refit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0,1,2]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install numpy==2.3.5 scikit-learn==1.8.0 pandas==2.2.3
+      - run: |
+          sed -i 's/for start in reversed(\(.*\)):/for start in list(reversed(\1))[${{ matrix.shard }}::3]:/' monte_rebuild.py
+          python monte_rebuild.py
+        env:
+          KEIRIN_SEVEN_BET_PRIVATE_KEY_PEM: ${{ secrets.KEIRIN_SEVEN_BET_PRIVATE_KEY_PEM }}
+          OMP_NUM_THREADS: '2'
+          OPENBLAS_NUM_THREADS: '1'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: weights-${{ matrix.shard }}
+          path: monte-out/*.json
+  verify:
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    needs: refit
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: weights-*
+          merge-multiple: true
+          path: monte-out
+      - run: |
+          pip install numpy==2.3.5
+          base64 -d monte-audit.b64 > inputs.zip
+          unzip -oq inputs.zip
+          python full.py
+        env:
+          KEIRIN_SEVEN_BET_PRIVATE_KEY_PEM: ${{ secrets.KEIRIN_SEVEN_BET_PRIVATE_KEY_PEM }}
+          OPENBLAS_NUM_THREADS: '1'
+      - if: always()
+        run: |
+          git config user.name github-actions
+          git config user.email github-actions[bot]@users.noreply.github.com
+          git add -f monte-out/*.json
+          if test -e raw-check.json; then git add -f raw-check.json; fi
+          git commit -m "Archive replay parameters and comparison report"
+          git fetch origin "$GITHUB_REF_NAME"
+          git rebase FETCH_HEAD
+          git push origin HEAD:"$GITHUB_REF_NAME"
