@@ -1,0 +1,108 @@
+name: Monte all pairs before price
+on:
+  push:
+    branches: [research/monte-pair-replay-20261217]
+    paths: [.github/workflows/monte-allpairs18.yml]
+permissions:
+  contents: read
+jobs:
+  model:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install numpy==2.3.5 scikit-learn==1.8.0 pandas==2.2.3
+      - run: |
+          cat > model.py <<'PY'
+          import numpy as np,itertools
+          pairs=list(itertools.combinations(range(1,10),2))
+          A,B=np.array(pairs).T
+          keys=['%d-%d'%ab for ab in pairs]
+          def row(entries):
+           x=np.zeros((10,25),'f')
+           for e in entries:
+            a=int(e['car_no'])
+            x[a]=[1]+[float(e[j] or 0) for j in 'score win_rate top2_rate top3_rate b_count s_count nige_count makuri_count sashi_count mark_count age term line_id line_position line_size first_count second_count third_count outside_count gear'.split()]+[a]+[int(e['style']==v) for v in ['逃','両','追']]
+           return x
+          def features(x):
+           m=x[:,:,0];n=m.sum(1,keepdims=True);l=x[:,:,13];p=x[:,:,14]
+           same=(l[:,:,None]==l[:,None,:])&(l[:,:,None]>0)&(m[:,None,:]>0)
+           g=p[:,None,:]-p[:,:,None]
+           z=[x[:,:,j] for j in range(1,25) if j!=13]+[p==1,p==2,p>=3,p==x[:,:,15]]
+           for j in (1,2,3,4,5,8):
+            v=x[:,:,j];z.extend([v-v.sum(1,keepdims=True)/n,v-v.max(1,keepdims=True),((v[:,None,:]>v[:,:,None])*m[:,None,:]).sum(2)])
+           for cond in [p[:,None,:]==1,p[:,None,:]==2,g==-1,g==1]:
+            z.extend([((same&cond)*x[:,None,:,j]).sum(2) for j in (1,2,4,5)])
+           h=np.stack(z,-1).astype('f')
+           a=h[:,A];b=h[:,B];s=same[:,A,B];d=np.abs(g[:,A,B])
+           u=np.stack([s,s&(d==1),s&(d==2),s&(np.minimum(p[:,A],p[:,B])==1),d,np.broadcast_to(n,s.shape)],-1)
+           return np.concatenate([a+b,abs(a-b),u],-1),(m[:,A]*m[:,B])>0
+          def calc(F,M,pars):
+           mu,sd,W,b,V=pars
+           f=np.clip((F-mu)/sd,-6,6).reshape(-1,len(mu))
+           h=np.tanh(f@W+b);v=(h@V).reshape(M.shape);v[~M]=-1e6
+           q=np.exp(v-v.max(1,keepdims=True));q/=q.sum(1,keepdims=True)
+           assert np.allclose(q.sum(1),1,atol=1e-5)
+           return q,h,f
+          def predict(entries,pars):
+           q=calc(*features(row(entries)[None]),pars)[0][0]
+           return {k:float(v) for k,v in zip(keys,q) if v>0}
+          def train(X,Y,seed):
+           rng=np.random.default_rng(seed)
+           f,m=features(X[:3000]);u=f[m];mu=u.mean(0);sd=np.maximum(u.std(0),.05)
+           W=rng.normal(0,.06,(len(mu),32)).astype('f');b=np.zeros(32,'f');V=rng.normal(0,.1,(32,1)).astype('f')
+           pars=[mu,sd,W,b,V];mom=[0]*3;var=[0]*3;step=0
+           F,M=features(X)
+           for epoch in range(8):
+            order=rng.permutation(len(X))
+            for i in range(0,len(X),256):
+             t=order[i:i+256];step+=1
+             q,h,f=calc(F[t],M[t],pars)
+             q[np.arange(len(t)),Y[t]]-=1
+             e=q.reshape(-1,1)/len(t);dh=(e@V.T)*(1-h*h)
+             for j,g in enumerate([f.T@dh,dh.sum(0),h.T@e]):
+              mom[j]=.9*mom[j]+.1*g;var[j]=.999*var[j]+.001*g*g
+              pars[j+2]-=(.004 if epoch<6 else .001)*mom[j]/(1-.9**step)/(np.sqrt(var[j]/(1-.999**step))+1e-7)
+           return pars
+          PY
+          python -u - <<'PY'
+          from model import *
+          import keirin_data as kd,csv,os
+          os.makedirs('output',exist_ok=True)
+          data=[]
+          for r in kd.iter_races('2023-03-01','2026-10-31'):
+           y=r['labels']['payout_yen']['2shafuku'];o=r['final_odds']['2shafuku']
+           k,=[k for k in y if y[k]>0]
+           f=r['features'];x=row(f['entries']);n=int(x[:,0].sum())
+           assert len(o)==n*(n-1)//2 and k in o
+           data.append((f['race']['race_date'],str(r['race_id']),x,keys.index(k),o,y[k]))
+           if len(data)%10000==0:print(len(data))
+          data.sort(key=lambda a:a[:2])
+          X=np.stack([a[2] for a in data]);Y=np.array([a[3] for a in data]);D=np.array([a[0] for a in data])
+          print('loaded',len(X))
+          tr=np.where(D<'2025-07')[0];te=np.where(D>='2025-07')[0]
+          def save(name,pars):np.savez('output/'+name,*pars)
+          pred=[]
+          for seed in [17,91]:
+           pars=train(X[tr],Y[tr],seed);save('pair'+str(seed),pars)
+           pred.append(np.concatenate([calc(*features(X[t]),pars)[0] for t in np.array_split(te,30)]))
+           print('fit',seed)
+          q=np.mean(pred,axis=0);w=q.argmax(1)
+          print('loss',-np.log(q[np.arange(len(te)),Y[te]]).mean())
+          with open('output/pred.csv','w') as out:
+           c=csv.writer(out);c.writerow('id day key p odds pay brier loss count'.split())
+           for j,i in enumerate(te):
+            day,id,x,y,o,pay=data[i];k=keys[w[j]]
+            c.writerow([id,day,k,float(q[j,w[j]]),o[k][0],pay if w[j]==y else 0,float(1-2*q[j,y]+q[j]@q[j]),float(-np.log(q[j,y])),len(o)])
+          PY
+        env:
+          KEIRIN_SEVEN_BET_PRIVATE_KEY_PEM: ${{ secrets.KEIRIN_SEVEN_BET_PRIVATE_KEY_PEM }}
+          OMP_NUM_THREADS: '2'
+          OPENBLAS_NUM_THREADS: '1'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: all-pairs
+          path: output/
