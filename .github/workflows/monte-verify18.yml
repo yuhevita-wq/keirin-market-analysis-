@@ -1,4 +1,4 @@
-name: Check observation endpoints
+name: Observe all listed races before close
 on:
   push:
     branches: [research/monte-pair-replay-20261217]
@@ -10,14 +10,31 @@ jobs:
     steps:
       - run: |
           python - <<'PY'
-          import json,urllib.request,urllib.parse
-          def get(**kw):
-           url='https://haruq-monte-lab.vercel.app/api/day?'+urllib.parse.urlencode(kw)
-           return json.load(urllib.request.urlopen(url,timeout=45))
-          for d in ('2026-12-19','2026-12-18'):
-           x=get(d=d)
-           print('RESULT',d,len(x.get('races',[])),x.get('form'),x.get('error'))
-           if x.get('races'):
-            v=get(d=d,**x['races'][0],**({'review':1} if d.endswith('18') else {}))
-            print('RESULT',list(v),v.get('error'),v.get('deadline'),list(v.get('reference',{})))
+          import json,datetime as dt,urllib.parse,urllib.request,os,time,concurrent.futures,pathlib,collections
+          tz=dt.timezone(dt.timedelta(hours=9))
+          now=lambda:dt.datetime.now(tz)
+          def get(d,**kw):
+           url='https://haruq-monte-lab.vercel.app/api/day?'+urllib.parse.urlencode(dict(d=str(d),fresh=1,**kw))
+           return json.load(urllib.request.urlopen(url,timeout=35))
+          def snap(d,r):
+           try:
+            x=get(d,**r);t=now()
+            if not x.get('key'):return dict(**r,status=x.get('error') or ('closed' if x.get('closed') else 'missing'))
+            stamp=dt.datetime.fromisoformat(x['stamp']);end=dt.datetime.fromisoformat(str(d)+'T'+x['deadline']).replace(tzinfo=tz)
+            if not (stamp.date()==d and stamp<end and t<end):return dict(**r,status='late')
+            return dict(**r,status='ok',received=t.isoformat(),minutes=round((end-stamp).total_seconds()/60,2),**{k:x.get(k) for k in ['key','score','odds','lines','version','venue','entries','stamp','deadline','through','synced']})
+           except Exception as e:return dict(**r,status=type(e).__name__)
+          def main():
+           d=now().date();x=get(d);rs=x['races']
+           assert len(rs)==len(set(r['id'] for r in rs))>0
+           with concurrent.futures.ThreadPoolExecutor(3) as pool:out=list(pool.map(lambda r:snap(d,r),rs))
+           print('RESULT',str(d),len(rs),collections.Counter(v['status'] for v in out),sum(bool(v.get('odds')) for v in out))
+           pathlib.Path('observations').mkdir(exist_ok=True)
+           pathlib.Path('observations/'+str(d)+'-'+now().strftime('%H%M%S')+'.json').write_text(json.dumps(dict(day=str(d),form=x.get('form'),rows=out),ensure_ascii=False))
+          if __name__=='__main__':main()
           PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: observed
+          path: observations/
+          retention-days: 60
