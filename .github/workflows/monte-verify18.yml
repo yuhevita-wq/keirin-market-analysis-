@@ -73,6 +73,14 @@ jobs:
           save('metrics',stats);save('monte',mc);save('ledger',log)
           pd.concat(picks).to_csv('eval/picks.csv',index=False,encoding='utf-8-sig')
           print('Z RESULT',len(a),len(picks),a.day.min(),a.day.max(),a.day.nunique())
+          audit=[]
+          for m,x in a.groupby('market'):
+           for low,high in [(1/3,.35),(.35,.4),(.4,.45),(.45,.5),(.5,1.01)]:
+            for op in [False,True]:
+             y=x[(x.p>=low)&(x.p<high)&((x.odds>=3.5)==op)]
+             audit.append(dict(market=m,lower=low,upper=high,eligible_price=op,n=len(y),hits=int((y.pay>0).sum()),estimate=100*y.p.mean(),actual=100*(y.pay>0).mean()))
+          save('same_probability',audit)
+          print('Z RESULT same',len(audit))
           PY
       - uses: actions/upload-artifact@v4
         with:
