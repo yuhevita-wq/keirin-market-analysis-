@@ -1,229 +1,77 @@
-name: Monte locked single pair context research
+name: Monte v3 mobile and ledger verification
 on:
   push:
     branches: [research/monte-pair-replay-20261217]
     paths: [.github/workflows/monte-verify18.yml]
-permissions:
-  contents: read
-  actions: read
+permissions: {}
 jobs:
-  model:
+  check:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - run: pip install requests beautifulsoup4 lxml lightgbm==4.6.0 numpy==2.3.5 scikit-learn==1.8.0 pandas==2.2.3
-      - uses: actions/download-artifact@v4
-        with:
-          name: rider-history
-          run-id: 50228300377
-          github-token: ${{ github.token }}
-          path: prior
       - run: |
-          cat > model.py <<'END'
-          import numpy as np,itertools
-          pairs=list(itertools.combinations(range(1,10),2))
-          A,B=np.array(pairs).T
-          keys=['%d-%d'%ab for ab in pairs]
-          def row(entries):
-           x=np.zeros((10,25),'f')
-           for e in entries:
-            a=int(e['car_no'])
-            x[a]=[1]+[float(e[j] or 0) for j in 'score win_rate top2_rate top3_rate b_count s_count nige_count makuri_count sashi_count mark_count age term line_id line_position line_size first_count second_count third_count outside_count gear'.split()]+[a]+[int(e['style']==v) for v in ['逃','両','追']]
-           return x
-          def roles(x):
-           l=x[:,:,13];p=x[:,:,14];size=x[:,:,15]
-           s=(l[:,A]==l[:,B])&(l[:,A]>0)
-           a=np.minimum(p[:,A],p[:,B]);b=np.maximum(p[:,A],p[:,B])
-           return np.select([s&(a==1)&(b==2),s&(a==1),s,(size[:,A]==1)|(size[:,B]==1),b==1,(a==1)&(b==2),(a==2)&(b==2)],[0,1,2,3,4,5,6],7)
-          def features(x):
-           m=x[:,:,0];n=m.sum(1,keepdims=True);l=x[:,:,13];p=x[:,:,14];size=x[:,:,15]
-           same=(l[:,:,None]==l[:,None,:])&(l[:,:,None]>0)&(m[:,None,:]>0)
-           front=(p==1)&(size>1)
-           rival=(~same)&front[:,None,:]
-           back=same&(p[:,None,:]==2)
-           head=same&(p[:,None,:]==1)
-           z=[x[:,:,j] for j in [1,2,3,4,5,6,7,8,9,10,11,12,14,15,21,22,23,24]]+[p==1,p==2,p>=3,size==1]
-           for j in [1,2,3,4,5,7,8,9]:
-            v=x[:,:,j];z.extend([v-v.sum(1,keepdims=True)/n,((v[:,None,:]>v[:,:,None])*m[:,None,:]).sum(2)])
-            for cond in [head,back]:z.append((v[:,None,:]*cond).sum(2))
-            if j in (1,2,5,7,8):
-             u=(v[:,None,:]*rival).max(2);z.extend([u,(v[:,None,:]*head).sum(2)-u])
-           h=np.stack(z,-1).astype('f')
-           # Keep each rider's attributes attached to their line role.
-           swap=(p[:,A]>p[:,B])|((p[:,A]==p[:,B])&(x[:,A,1]<x[:,B,1]))
-           idx=np.arange(len(x))[:,None];a=h[idx,np.where(swap,B,A)];b=h[idx,np.where(swap,A,B)]
-           other=rival[:,A]&rival[:,B]
-           u=[np.broadcast_to(n,swap.shape),other.sum(2)]+[(other*x[:,None,:,j]).max(2) for j in [1,2,5,7,8]]
-           return np.concatenate([a,b,np.stack(u,-1),np.eye(8,dtype='f')[roles(x)],x[idx,np.where(swap,B,A),25:],x[idx,np.where(swap,A,B),25:]],-1).astype('f'),(m[:,A]*m[:,B])>0
-          def calc(F,M,pars):
-           mu,sd,W,b,V=pars
-           F=F[:,:,:len(mu)]
-           f=np.clip((F-mu)/sd,-6,6).reshape(-1,len(mu))
-           h=np.tanh(f@W+b);v=(h@V).reshape(M.shape);v[~M]=-1e6
-           q=np.exp(v-v.max(1,keepdims=True));q/=q.sum(1,keepdims=True)
-           assert np.allclose(q.sum(1),1,atol=1e-5)
-           return q,h,f
-          def predict(entries,pars):
-           q=calc(*features(row(entries)[None]),pars)[0][0]
-           return {k:float(v) for k,v in zip(keys,q) if v>0}
-          def train(X,Y,seed):
-           rng=np.random.default_rng(seed)
-           f,m=features(X[:3000]);u=f[m];mu=u.mean(0);sd=np.maximum(u.std(0),.05)
-           W=rng.normal(0,.06,(len(mu),32)).astype('f');b=np.zeros(32,'f');V=rng.normal(0,.1,(32,1)).astype('f')
-           pars=[mu,sd,W,b,V];mom=[0]*3;var=[0]*3;step=0
-           F=np.empty((len(X),36,len(mu)),dtype=np.float32);M=np.empty((len(X),36),bool)
-           for i in range(0,len(X),1000):F[i:i+1000],M[i:i+1000]=features(X[i:i+1000])
-           groups=roles(X);truth=groups[np.arange(len(X)),Y]
-           incidence=np.eye(10,dtype='f')[A]+np.eye(10,dtype='f')[B]
-           for epoch in range(8):
-            order=rng.permutation(len(X))
-            for i in range(0,len(X),256):
-             t=order[i:i+256];step+=1
-             q,h,f=calc(F[t],M[t],pars)
-             match=groups[t]==truth[t,None]
-             inside=q*match
-             r=q@incidence
-             grad=(r-incidence[Y[t]])@incidence.T
-             correction=q*(grad-(grad*q).sum(1,keepdims=True))
-             q+=.4*correction+.5*(q-inside/np.maximum(inside.sum(1,keepdims=True),1e-20))
-             q[np.arange(len(t)),Y[t]]-=1
-             e=q.reshape(-1,1)/len(t);dh=(e@V.T)*(1-h*h)
-             for j,g in enumerate([f.T@dh,dh.sum(0),h.T@e]):
-              mom[j]=.9*mom[j]+.1*g;var[j]=.999*var[j]+.001*g*g
-              pars[j+2]-=(.004 if epoch<6 else .001)*mom[j]/(1-.9**step)/(np.sqrt(var[j]/(1-.999**step))+1e-7)
-           return pars
-          END
-          cat > history.py <<'END'
-          from collections import defaultdict,deque
-          from model import *
-          import datetime
-          class History:
-           def __init__(self):
-            self.d={};self.cover=[0,0,0,0,0,0]
-           def snapshot(self,entries,date):
-            x=row(entries);day=datetime.date.fromisoformat(date).toordinal()
-            H=np.zeros((10,22),'f');pending=[]
-            import unicodedata
-            def identity(e):
-             name=''.join(unicodedata.normalize('NFKC',str(e.get('player_name') or '')).split())
-             return (name,str(e['term'])) if name and e.get('term') else ''
-            ids={int(e['car_no']):identity(e) for e in entries}
-            ids={a:v for a,v in ids.items() if v and list(ids.values()).count(v)==1}
-            self.cover[0]+=len(entries);self.cover[1]+=len(ids)
-            for a,pid in ids.items():
-             l=x[a,13];p=int(x[a,14]);role=0 if x[a,15]==1 else min(3,p)
-             mate=next((j for j in ids if l>0 and x[j,13]==l and x[j,14]==(2 if p==1 else 1)),0) if role else 0
-             # Expected top two share computed exclusively from the current pre-race scores.
-             sc=x[:,1];m=x[:,0]>0;f=np.exp(np.clip((sc-sc[m].max())/6,-12,0))*m;f=f/f.sum()
-             z=f[a]*(1+np.sum(np.delete(f/np.maximum(1-f,1e-6),a)))
-             rival=(x[:,14]==1)&(x[:,15]>1)&(x[:,13]!=l)
-             rivalB=x[:,5][rival].max(initial=0)
-             ownB=x[:,5][(x[:,13]==l)&(x[:,14]==1)].max(initial=0)
-             keys0=[(0,pid),(1,pid,role),(2,pid,role,bool(rivalB>=ownB)),(3,pid,role,ids[mate]) if mate else None]
-             for j,key in enumerate(keys0):
-              if key is None:continue
-              old=self.d.get(key)
-              if old:
-               last,n,h,both,other,res=old
-               assert last<day
-               w=2**(-(day-last)/180);n*=w;shrink=3 if j==3 else 8
-               H[a,j*5:j*5+5]=[np.log1p(n),w*res/(n+shrink),w*h/(n+shrink),w*both/(n+shrink),w*other/(n+shrink)]
-               self.cover[2+j]+=1
-              pending.append((day,key,a,mate,float(z)))
-             H[a,20]=ownB-rivalB;H[a,21]=rival.sum()
-            return np.concatenate([x,H],axis=1),pending
-           def update(self,records,win):
-            for day,key,a,mate,z in records:
-             last,n,h,both,other,res=self.d.get(key,(day,0,0,0,0,0))
-             w=2**(-(day-last)/180);hit=int(a in win);partner=int(mate in win)
-             self.d[key]=(day,w*n+1,w*h+hit,w*both+hit*partner,w*other+(1-hit)*partner,w*res+hit-z)
-          END
-          cat > extra.py <<'END'
-          from history import *
-          import unicodedata
-          class Form:
-           def __init__(self):self.riders=defaultdict(lambda:deque(maxlen=12));self.bank=defaultdict(lambda:np.zeros(3))
-           def build(self,es,x,meta,i):
-            d=datetime.date.fromisoformat(meta['race_date']).toordinal()
-            venue=meta['track'];mt=i[:10];rt=str(meta['race_type'])
-            m=x[:,0]>0;l=x[:,13];pos=x[:,14];score=x[:,1];size=x[:,15]
-            lead=(pos==1)&(size>1);front=lead.astype('f')
-            att=(x[:,7]+.5)/(x[:,7]+x[:,8]+1)
-            pace=(x[:,5]+1)*att*front
-            mean=score[m].mean();std=max(score[m].std(),.5)
-            extra=np.zeros((10,31),'f');pending=[]
-            for e in es:
-             a=int(e['car_no']);pid=(''.join(unicodedata.normalize('NFKC',str(e['player_name'])).split()),str(e['term']))
-             h=self.riders[pid];mate=(l==l[a])&m;opp=lead&~mate
-             j=np.argmax(mate&(pos==1));b=np.argmax(mate&(pos==2))
-             bank=self.bank[venue,int(min(pos[a],3)),int(size[a]==1)]
-             rec=[v for v in h if v[1]==mt]
-             recent=list(h)[-5:]
-             assert not h or h[-1][0]<d
-             extra[a]=[min(50,d-h[-1][0]) if h else 50,len(rec),sum(v[2] for v in rec),sum(v[3] for v in rec),sum(v[2] for v in recent),sum(v[3] for v in recent),len(recent),
-              (score[a]-mean)/std,score[a]-score[opp].max(initial=0) if opp.any() else 0,att[a],pace[j],pace[opp].sum(),pace[opp].max(initial=0),sum(pace[opp]>=pace[j]),int(size[a]>1)*(score[j]-score[b]),score[mate].mean()-mean,score[mate].max()-mean,
-              (bank[1]+8)/(bank[0]+30),(bank[2]+5)/(bank[0]+30),int(i[10:12]),int(i[-2:]),std,
-              '決勝' in rt and '準決' not in rt,'準決' in rt,'予選' in rt,'一般' in rt,'特選' in rt,'選抜' in rt,'ガール' in rt,
-              (x[a,9]+.5)/(x[a,9]+x[a,10]+1),x[a,16:20].sum()]
-             pending.append((pid,d,mt,a,mate,bank))
-            return np.column_stack((x,extra)),pending
-           def update(self,pending,win,first):
-            for pid,d,mt,a,mate,bank in pending:
-             self.riders[pid].append((d,mt,int(a in win),int(a==first)))
-             bank+=np.array([1,a in win,a in win and all(mate[k] for k in win)])
-          END
-          cat > fit.py <<'END'
-          from extra import *
-          import keirin_data as kd,gzip,csv,os,json,hashlib
-          from pathlib import Path
-          os.makedirs('out',exist_ok=True)
-          data=[]
-          for r in kd.iter_races('2021-01-01','2026-10-31'):
-           f=r['features'];d=f['race'];i=str(r['race_id']);y=r['labels']['payout_yen']['2shafuku'];k,=[k for k,v in y.items() if v>0]
-           first,=[int(z.split('-')[0]) for z,vv in r['labels']['payout_yen']['3rentan'].items() if vv>0]
-           data.append((d['race_date'],d['deadline'],i,d['track'],f['entries'],k,y[k],{k:v[0] for k,v in r['final_odds']['2shafuku'].items()} if d['race_date']>='2025-07' else None,d,first))
-          data.sort(key=lambda r:r[:3]);print('RESULT loaded',len(data))
-          form=Form();hist=History();X=[];Y=[];cards=[];prices={};results={}
-          for date,group in itertools.groupby(data,key=lambda a:a[0]):
-           updates=[]
-           if date>='2025-07' and not cards:hist.cover=[0]*6
-           for day,time,i,venue,entries,k,v,price,meta,first in group:
-            x,records=hist.snapshot(entries,date)
-            x,pending=form.build(entries,x,meta,i)
-            updates.append((records,set(map(int,k.split('-'))),pending,first))
-            if day>='2023-03':
-             X.append(x);Y.append(keys.index(k))
-            if day>='2025-07':
-             cards.append((day,time,i,venue));prices[i]=price;results[i]={k:v}
-           for rec,win,pend,first in updates:hist.update(rec,win);form.update(pend,win,first)
-          del data
-          X=np.stack(X);Y=np.array(Y);N=len(cards);assert N==26413 and len(X)==77769
-          print('RESULT coverage',hist.cover,len(X)-N,N)
-          print('RESULT distinct identities',sum(k[0]==0 for k in hist.d))
-          assert hist.cover[3]>10000 and hist.cover[5]>1000
-          import json,gzip
-          def tag(pid):return hashlib.sha256(repr(pid).encode()).hexdigest()[:24]
-          with gzip.open('out/form.gz','wt') as g:json.dump([{tag(k):list(v) for k,v in form.riders.items()},[[list(k),v.tolist()] for k,v in form.bank.items()]],g,ensure_ascii=False)
-          print('RESULT',date,len(form.riders),list(form.bank)[:3],meta['race_type'])
-          import requests,bs4,re
-          s=bs4.BeautifulSoup(requests.get('https://keirin.kdreams.jp/kaisai/2026/12/17/').content,'lxml',from_encoding='utf8')
-          from urllib.parse import urljoin
-          u=urljoin('https://keirin.kdreams.jp',s.select_one('a[href*="/racedetail/"]')['href'])
-          s=bs4.BeautifulSoup(requests.get(u+'?pageType=result').content,'lxml',from_encoding='utf8')
-          print('RESULT',u,s.title,[(a.name,a.get('class'),a.get_text(strip=True)[:45]) for a in s.find_all(['h1','h2','h3','h4'])][:20])
-          print('RESULT',[(a.parent.name,a.parent.get('class'),a.strip()[:30]) for a in s.find_all(string=re.compile('予選|一般|準決|特選|決勝'))][:14])
-          END
-          python -u fit.py
-        env:
-          KEIRIN_SEVEN_BET_PRIVATE_KEY_PEM: ${{ secrets.KEIRIN_SEVEN_BET_PRIVATE_KEY_PEM }}
-          OPENBLAS_NUM_THREADS: '1'
-          OMP_NUM_THREADS: '3'
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: form-data
-          path: out/form.gz
+          pip install playwright
+          python -u - <<'PY'
+          from playwright.sync_api import sync_playwright
+          from urllib.parse import parse_qs,urlparse
+          import shutil
+          with sync_playwright() as s:
+           b=s.chromium.launch(executable_path=shutil.which('google-chrome'),args=['--no-sandbox'])
+           p=b.new_page(viewport={'width':360,'height':780},timezone_id='Asia/Tokyo')
+           p.set_default_timeout(9000)
+           p.on('pageerror',lambda x:print('PAGE ERROR',x))
+           def respond(route):
+            q=parse_qs(urlparse(route.request.url).query)
+            r={'id':'4720261215030009','slug':'matsusaka'}
+            if 'result' in q:v={'wins':{'3-7':440}}
+            elif 'id' not in q:v={'races':[r]}
+            else:v=dict(deadline='23:59',stamp='2026-12-17T10:00:00+09:00',lines=[[1,2],[3,7],[4,5,6]],names={'3':'テスト','7':'テスト'},key='3-7',coverage=7,entries=7,through='2026-12-17',odds=3.2,score=.29,version=3,added=5064,excluded=169,synced=True)
+            route.fulfill(json=v)
+           p.route('**/api/day?*',respond)
+           p.goto('https://haruq-monte-lab.vercel.app/')
+           p.wait_for_timeout(1000)
+           print(p.locator('body').inner_text()[:530])
+           assert p.evaluate('document.documentElement.scrollWidth')<=360
+           assert p.locator('#floor').input_value()=='28'
+           assert p.locator('#price').input_value()=='3.5'
+           assert p.locator('#buy').count()==0
+           p.select_option('#price','3')
+           assert p.locator('#buy').count()==1
+           p.select_option('#floor','30')
+           assert p.locator('#buy').count()==0
+           p.select_option('#floor','28')
+           p.click('#buy');p.click('#confirm button[type=button]')
+           assert p.evaluate('rows.length')==0
+           p.click('#buy');p.click('#confirm .go')
+           p.reload();p.wait_for_selector('#manual')
+           assert p.evaluate('rows.length')==1
+           p.click('#manual');p.select_option('#kind','miss');p.click('#confirm .go')
+           assert p.evaluate('acc.next')==500
+           assert p.evaluate('totals(acc).map(g=>g.spent)')==[0,400,400]
+           p.click('#next');p.wait_for_timeout(300)
+           assert p.evaluate('acc.next')==500
+           p.click('#records');p.click('#revert');p.click('#confirm .go');p.click('#hist button')
+           assert p.evaluate('acc.next')==400
+           p.click('#today');p.click('#buy');p.click('#confirm .go')
+           p.evaluate('delta=86400000')
+           p.click('#check');p.wait_for_function('acc.hits===1')
+           assert p.evaluate('acc.paid')==1760 and p.evaluate('acc.set')==2
+           p.reload();p.wait_for_timeout(350)
+           assert p.evaluate('acc.hits')==1 and p.evaluate('acc.paid')==1760
+           assert p.evaluate('totals(acc).map(g=>g.spent)')==[400,0,400]
+           p.unroute('**/api/day?*')
+           p.reload()
+           p.wait_for_function("cards.some(r=>r.version===3&&r.coverage>0&&r.odds>0)",timeout=75000)
+           print('RESULT STATUS',p.locator('#freshness').inner_text(),p.evaluate('cards.filter(r=>r.version===3).map(r=>[r.through,r.coverage,r.entries,r.synced]).slice(0,4)'))
+           assert p.evaluate('cards.some(r=>r.version===3&&r.synced&&r.added>=5064)')
+           print('LIVE PAGE',p.locator('#info').inner_text(),p.locator('#view').inner_text()[:300])
+           assert p.evaluate('document.documentElement.scrollWidth')<=360
+           assert p.evaluate('acc.hits')==1
+           p.evaluate("load('2026-10-02')")
+           p.wait_for_function("cards.some(x=>x.id==='8520260930030002')")
+           p.evaluate("choose(cards.find(x=>x.id==='8520260930030002'))")
+           p.wait_for_selector('.resultbox',timeout=30000)
+           assert p.evaluate("cards.find(x=>x.id===current).review.reference.key")=='1-5'
+           assert p.locator('#buy').count()==0 and p.evaluate('acc.paid')==1760
+           print('RESULT PASS mobile, threshold, cancel, persistence, manual, date carry, undo, automatic settlement, no duplicate')
+          PY
