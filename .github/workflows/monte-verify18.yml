@@ -1,4 +1,4 @@
-name: Test third rider switch before pricing on all prior front pairs
+name: Check locked picks against odds and expected price out of time
 on:
   push:
     branches: [research/monte-pair-replay-20261217]
@@ -11,13 +11,18 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: tactics-results
-          run-id: 50308298095
+          name: other-line
+          run-id: 50308076550
           github-token: ${{ github.token }}
-          path: tactics
+          path: rep
+      - uses: actions/download-artifact@v4
+        with:
+          name: tactics
+          run-id: 50307404382
+          github-token: ${{ github.token }}
+          path: match
       - uses: actions/download-artifact@v4
         with:
           name: seven-fresh
@@ -27,41 +32,50 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: pip install numpy==2.3.5 pandas==2.2.3
+      - run: pip install numpy==2.3.5 pandas==2.2.3 scikit-learn==1.8.0
       - run: |
           python - <<'PY'
-          import numpy as np,pandas as pd,keirin_data as kd,os,itertools
+          import pandas as pd,numpy as np,os
+          from sklearn.ensemble import ExtraTreesRegressor
           os.makedirs('out',exist_ok=True)
-          df=pd.read_csv('input/locked.csv.gz',dtype={'id':str,'time':str})
-          q=df[(df.market=='2shafuku')&(df.p>=1/3)].set_index('id')
+          def save(name,z):pd.DataFrame(z).to_csv('out/'+name+'.csv',index=False,encoding='utf-8-sig')
+          d=pd.read_csv('input/locked.csv.gz',dtype={'id':str})
+          q=d[(d.market=='2shafuku')&(d.p>=1/3)].copy()
+          q['hit']=q.pay>0
           rows=[]
-          for r in kd.iter_races('2026-01-01','2026-10-31'):
-           i=str(r['race_id'])
-           if i not in q.index:continue
-           v=q.loc[i];e={int(a['car_no']):a for a in r['features']['entries']}
-           a,b=sorted(map(int,v.key.split('-')),key=lambda j:e[j]['line_position'])
-           if e[a]['line_position']!=1 or e[b]['line_position']!=2 or e[a]['line_id']!=e[b]['line_id']:continue
-           c=next((j for j in e if e[j]['line_id']==e[a]['line_id'] and e[j]['line_position']==3),None)
-           switch=c and e[c]['score']>e[b]['score']
-           k='-'.join(map(str,sorted((a,c)))) if switch else v.key
-           y=r['labels']['payout_yen']['2shafuku'].get(k,0);o=r['final_odds']['2shafuku'][k][0]
-           rows.append(dict(id=i,day=v.day,time=v.time,base=v.key,base_odds=v.odds,base_pay=v.pay,shift=int(bool(switch)),key=k,odds=o,pay=y))
-          x=pd.DataFrame(rows).sort_values(['day','time','id'])
-          x.to_csv('out/third.csv',index=False,encoding='utf-8-sig')
-          stats=[]
-          for label,g in [('matched30',x[x.id.isin(pd.read_csv('tactics/rear.csv',dtype={'id':str}).query('confidence==1 and high==1 and stronger==1').id)]),('all_shift',x[x['shift']==1]),('H1',x[(x['shift']==1)&(x.day<'2026-07')]),('H2',x[(x['shift']==1)&(x.day>='2026-07')]),('policy',x)]:
-           for opt in ['base_','']:
-            z=g[g[opt+'odds']>=3.5];y=z[opt+'pay']
-            stats.append(dict(group=label,option=opt or 'changed',total=len(g),n=len(z),hits=(y>0).sum(),rate=(y>0).mean(),roi=y.mean(),avg=y[y>0].mean()/100,longest=max([0]+[len(list(b)) for a,b in itertools.groupby(y>0) if not a])))
-          pd.DataFrame(stats).to_csv('out/third_metrics.csv',index=False)
-          print('RESULT',len(x))
+          def report(group,t):
+           for cat,x in [('all',t),('<3',t[t.odds<3]),('3-3.4',t[(t.odds>=3)&(t.odds<3.5)]),('3.5+',t[t.odds>=3.5]),('3+',t[t.odds>=3])]:
+            rows.append(dict(group=group,price=cat,n=len(x),hits=x.hit.sum(),est=x.p.mean(),actual=x.hit.mean(),median=x.odds.median(),roi=x.pay.mean()))
+          report('all',q)
+          for a,b in [(1/3,.4),(.4,.5),(.5,.6),(.6,1.01)]:report(str(a),q[(q.p>=a)&(q.p<b)])
+          z=pd.read_csv('rep/replacements.csv',dtype={'id':str})
+          t=q.merge(z[['id','kept','B','same_result']],on='id',validate='1:1')
+          assert len(t)==len(z)
+          for label,x in t.groupby('B'):report('B'+str(label),x)
+          t['price']=np.select([t.odds<3,t.odds<3.5],['<3','3-3.4'],default='3.5+')
+          save('finish',t.groupby(['price','B','kept','same_result']).size().reset_index(name='n'))
+          r=np.load('match/matched.npz')
+          idx={i:j for j,i in enumerate(r['info'][:,1])}
+          X=r['X'];f=[]
+          for v in t.itertuples():
+           x=X[idx[v.id]]
+           a,b=sorted(map(int,v.key.split('-')),key=lambda j:x[j,12])
+           assert x[a,12]==1 and x[b,12]==2 and x[a,14]==x[b,14]
+           opp=x[(x[:,0]>0)&(x[:,14]!=x[a,14])]
+           f.append(np.r_[v.p,x[a],x[b],opp.max(0),opp.mean(0),x[a,1]-x[b,1],x[a,1]-opp[:,1].max(),x[b,1]-opp[:,1].max()])
+          F=np.stack(f)
+          train=t.day<'2026-07'
+          m=ExtraTreesRegressor(n_estimators=200,max_features=.7,min_samples_leaf=15,random_state=19,n_jobs=2)
+          m.fit(F[train],np.log(t.odds[train]))
+          test=t[~train].copy();test['expected']=np.exp(m.predict(F[~train]))
+          print('RESULT',len(q),len(t),train.sum(),len(test))
+          for a,b in [(0,2),(2,2.5),(2.5,3),(3,3.5),(3.5,100)]:
+           report('pred'+str(a),test[(test.expected>=a)&(test.expected<b)])
+          report('later',test);report('later_pred_under3',test[test.expected<3]);report('later_pred_over3',test[test.expected>=3])
+          save('metrics',rows);save('later',test)
+          print('RESULT later',test.expected.median(),test.odds.median(),np.abs(test.expected-test.odds).mean())
           PY
-        env:
-          KEIRIN_SEVEN_BET_PRIVATE_KEY_PEM: ${{ secrets.KEIRIN_SEVEN_BET_PRIVATE_KEY_PEM }}
-          OPENBLAS_NUM_THREADS: '1'
-          OMP_NUM_THREADS: '3'
       - uses: actions/upload-artifact@v4
-        if: always()
         with:
-          name: third
+          name: priceaudit
           path: out/
