@@ -1,0 +1,96 @@
+name: Evaluate every variant, fixed assumptions
+on:
+  push:
+    branches: [research/monte-pair-replay-20261217]
+    paths: [.github/workflows/monte-verify18-context-eval.yml]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  model:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: context-pairs
+          run-id: 50231178114
+          github-token: ${{ github.token }}
+          path: input
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install numpy==2.3.5 pandas==2.2.3
+      - run: |
+          cat > score.py <<'END'
+          import pandas as pd,numpy as np,os,json,csv,math,itertools
+          from collections import deque
+          os.makedirs('eval',exist_ok=True)
+          def read(name):
+           t=pd.read_csv('input/'+name+'.csv.gz',dtype={'id':str},float_precision='round_trip')
+           assert len(t)==26413 and t.id.is_unique and t[['day','time','id']].equals(t.sort_values(['day','time','id'])[['day','time','id']])
+           assert (t.hit==(t.pay>0)).all()
+           t['buy']=(t.p>=.28)&(t.odds>=3.5)
+           t['bank']=t.pay.where(t.buy,0)-100*t.buy.astype(int)
+           t['month']=t.day.str[:7]
+           t['period']=np.select([t.day<'2026',t.day<'2026-07'],['2025H2','2026H1'],'2026JulOct')
+           return t
+          base=read('current')
+          def ratios(t):
+           n=len(t);h=int(t.hit.sum());pay=int(t.pay.sum())
+           x=t.pay.nlargest(3).sum()
+           return dict(n=n,hits=h,hit=100*h/n if n else None,p=t.p.mean()*100,average_win=pay/(100*h) if h else None,roi=pay/n if n else None,net=pay-100*n,remove_top3=(pay-x)/n if n else None,brier=((t.hit-t.p)**2).mean(),lossrun=max([len(list(g)) for k,g in itertools.groupby(t.hit) if not k]+[0]))
+          def sequence(t,name):
+           s=deque([1,2,3]);done=paid=cost=peak=need=0;log=[];first=0;sets=[];start=prev=0;priorpaid=priorcost=0
+           for i,x in enumerate(t.itertuples(),1):
+            a,b=s[0],s[-1];stake=100*(a+b)
+            need=max(need,cost-paid+stake);peak=max(peak,stake)
+            if not first and stake>100000:first=i
+            cost+=stake;amt=int(x.pay)*(a+b);paid+=amt
+            if amt:s.popleft();s.pop()
+            else:s.append(a+b)
+            end=len(s)<=1
+            log.append((x.id,x.day,x.time,x.pair,x.p,x.odds,x.pay,done+1,a,b,stake,amt,paid-cost,len(s),end))
+            if end:
+             done+=1;sets.append((name,done,True,i-start,cost-priorcost,paid-priorpaid,paid-priorpaid-cost+priorcost,len(s)));s=deque([1,2,3]);start=i;priorpaid=paid;priorcost=cost
+           if start<len(t):sets.append((name,done+1,False,len(t)-start,cost-priorcost,paid-priorpaid,paid-priorpaid-cost+priorcost,len(s)))
+           with open('eval/'+name+'-ledger.csv','w',encoding='utf-8-sig') as f:
+            w=csv.writer(f);w.writerow('id date deadline pair probability odds pay100 set left right stake payout cumulative remaining completed'.split());w.writerows(log)
+           assert sum(x[6] for x in sets)==paid-cost
+           return dict(mc=paid*100/cost,closed=done,closed_net=priorpaid-priorcost,open_net=paid-cost-priorpaid+priorcost,remaining=len(s),max_stake=peak,required=need,first_over_100k=first),sets
+          def confidence(t):
+           # Paired day cluster bootstrap. Calendar days without purchases also included.
+           z=pd.DataFrame({'b':base.buy.astype(int),'bp':base.bank,'bh':base.hit*base.buy,'n':t.buy.astype(int),'np':t.bank,'nh':t.hit*t.buy}).groupby(t.day).sum().values
+           rng=np.random.default_rng(902)
+           r=z[rng.integers(len(z),size=(5000,len(z)))].sum(axis=1).T
+           b,bp,bh,n,p,h=r
+           q={}
+           for k,v in [('flat',100+p/n),('delta_roi',p/n-bp/b),('delta_hit',100*(h/n-bh/b)),('delta_net',p-bp)]:
+            q[k+'_lo'],q[k+'_hi']=np.quantile(v,[.025,.975])
+           return q
+          summaries=[];periods=[];months=[];sets=[];segments=[]
+          for name in ['current','context','mix','trees','ensemble']:
+           t=read(name);assert (t.id==base.id).all()
+           u=t[t.buy]
+           rec,details=sequence(u,name);sets+=details
+           bymon=u.groupby('month').pay.mean()
+           v=dict(model=name,**ratios(u),**rec,**confidence(t),positive_months=int((bymon>100).sum()),months=len(bymon),days=u.day.nunique(),all_brier=((t.hit-t.p)**2).mean())
+           summaries.append(v)
+           print('RESULT',name,*[k+'='+str(round(v[k],3)) for k in 'n hits hit average_win roi net remove_top3 lossrun mc closed closed_net open_net remaining max_stake required first_over_100k'.split()])
+           print('RESULT ci',name,*[round(v[k],2) for k in 'flat_lo flat_hi delta_roi_lo delta_roi_hi delta_hit_lo delta_hit_hi positive_months months'.split()])
+           for per,w in u.groupby('period'):
+            a=ratios(w);periods.append(dict(model=name,period=per,**a))
+            print('RESULT period',name,per,len(w),a['hits'],round(a['roi'],2))
+           for month,w in u.groupby('month'):months.append(dict(model=name,month=month,**ratios(w)))
+           for reason,w in [('added',t[t.buy&~base.buy]),('lost',base[base.buy&~t.buy]),('changed',t[t.buy&base.buy&(base.pair!=t.pair)]),('oldchanged',base[t.buy&base.buy&(base.pair!=t.pair)])]:
+            segments.append(dict(model=name,reason=reason,**ratios(w)))
+          for name,values in [('summary',summaries),('periods',periods),('months',months),('segments',segments)]:
+           pd.DataFrame(values).to_csv('eval/'+name+'.csv',encoding='utf-8-sig',index=False)
+          pd.DataFrame(sets,columns='model set done n cost paid net remaining'.split()).to_csv('eval/sets.csv',index=False,encoding='utf-8-sig')
+          END
+          python -u score.py
+          cp score.py eval/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: all-results
+          path: eval/
