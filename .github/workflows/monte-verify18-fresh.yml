@@ -1,0 +1,222 @@
+name: Fresh card forecasts then independent ledger reconciliation
+on:
+  push:
+    branches: [research/monte-pair-replay-20261217]
+    paths: [.github/workflows/monte-verify18-fresh.yml]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  model:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install numpy==2.3.5 scikit-learn==1.8.0 pandas==2.2.3
+      - uses: actions/download-artifact@v4
+        with:
+          name: all-pairs
+          run-id: 50213055593
+          github-token: ${{ github.token }}
+          path: prior
+      - run: |
+          cat > model.py <<'END'
+          import numpy as np,itertools
+          pairs=list(itertools.combinations(range(1,10),2))
+          A,B=np.array(pairs).T
+          keys=['%d-%d'%ab for ab in pairs]
+          def row(entries):
+           x=np.zeros((10,25),'f')
+           for e in entries:
+            a=int(e['car_no'])
+            x[a]=[1]+[float(e[j] or 0) for j in 'score win_rate top2_rate top3_rate b_count s_count nige_count makuri_count sashi_count mark_count age term line_id line_position line_size first_count second_count third_count outside_count gear'.split()]+[a]+[int(e['style']==v) for v in ['逃','両','追']]
+           return x
+          def roles(x):
+           l=x[:,:,13];p=x[:,:,14];size=x[:,:,15]
+           s=(l[:,A]==l[:,B])&(l[:,A]>0)
+           a=np.minimum(p[:,A],p[:,B]);b=np.maximum(p[:,A],p[:,B])
+           return np.select([s&(a==1)&(b==2),s&(a==1),s,(size[:,A]==1)|(size[:,B]==1),b==1,(a==1)&(b==2),(a==2)&(b==2)],[0,1,2,3,4,5,6],7)
+          def features(x):
+           m=x[:,:,0];n=m.sum(1,keepdims=True);l=x[:,:,13];p=x[:,:,14];size=x[:,:,15]
+           same=(l[:,:,None]==l[:,None,:])&(l[:,:,None]>0)&(m[:,None,:]>0)
+           front=(p==1)&(size>1)
+           rival=(~same)&front[:,None,:]
+           back=same&(p[:,None,:]==2)
+           head=same&(p[:,None,:]==1)
+           z=[x[:,:,j] for j in [1,2,3,4,5,6,7,8,9,10,11,12,14,15,21,22,23,24]]+[p==1,p==2,p>=3,size==1]
+           for j in [1,2,3,4,5,7,8,9]:
+            v=x[:,:,j];z.extend([v-v.sum(1,keepdims=True)/n,((v[:,None,:]>v[:,:,None])*m[:,None,:]).sum(2)])
+            for cond in [head,back]:z.append((v[:,None,:]*cond).sum(2))
+            if j in (1,2,5,7,8):
+             u=(v[:,None,:]*rival).max(2);z.extend([u,(v[:,None,:]*head).sum(2)-u])
+           h=np.stack(z,-1).astype('f')
+           # Keep each rider's attributes attached to their line role.
+           swap=(p[:,A]>p[:,B])|((p[:,A]==p[:,B])&(x[:,A,1]<x[:,B,1]))
+           idx=np.arange(len(x))[:,None];a=h[idx,np.where(swap,B,A)];b=h[idx,np.where(swap,A,B)]
+           other=rival[:,A]&rival[:,B]
+           u=[np.broadcast_to(n,swap.shape),other.sum(2)]+[(other*x[:,None,:,j]).max(2) for j in [1,2,5,7,8]]
+           return np.concatenate([a,b,np.stack(u,-1),np.eye(8,dtype='f')[roles(x)]],-1).astype('f'),(m[:,A]*m[:,B])>0
+          def calc(F,M,pars):
+           mu,sd,W,b,V=pars
+           f=np.clip((F-mu)/sd,-6,6).reshape(-1,len(mu))
+           h=np.tanh(f@W+b);v=(h@V).reshape(M.shape);v[~M]=-1e6
+           q=np.exp(v-v.max(1,keepdims=True));q/=q.sum(1,keepdims=True)
+           assert np.allclose(q.sum(1),1,atol=1e-5)
+           return q,h,f
+          def predict(entries,pars):
+           q=calc(*features(row(entries)[None]),pars)[0][0]
+           return {k:float(v) for k,v in zip(keys,q) if v>0}
+          def train(X,Y,seed):
+           rng=np.random.default_rng(seed)
+           f,m=features(X[:3000]);u=f[m];mu=u.mean(0);sd=np.maximum(u.std(0),.05)
+           W=rng.normal(0,.06,(len(mu),32)).astype('f');b=np.zeros(32,'f');V=rng.normal(0,.1,(32,1)).astype('f')
+           pars=[mu,sd,W,b,V];mom=[0]*3;var=[0]*3;step=0
+           F,M=features(X)
+           groups=roles(X);truth=groups[np.arange(len(X)),Y]
+           for epoch in range(8):
+            order=rng.permutation(len(X))
+            for i in range(0,len(X),256):
+             t=order[i:i+256];step+=1
+             q,h,f=calc(F[t],M[t],pars)
+             match=groups[t]==truth[t,None]
+             inside=q*match
+             q+=.5*(q-inside/np.maximum(inside.sum(1,keepdims=True),1e-20))
+             q[np.arange(len(t)),Y[t]]-=1
+             e=q.reshape(-1,1)/len(t);dh=(e@V.T)*(1-h*h)
+             for j,g in enumerate([f.T@dh,dh.sum(0),h.T@e]):
+              mom[j]=.9*mom[j]+.1*g;var[j]=.999*var[j]+.001*g*g
+              pars[j+2]-=(.004 if epoch<6 else .001)*mom[j]/(1-.9**step)/(np.sqrt(var[j]/(1-.999**step))+1e-7)
+           return pars
+          END
+          cat > run.py <<'END'
+          from model import *
+          import keirin_data as kd,os,csv,gzip,json
+          from collections import deque
+          os.makedirs('out',exist_ok=True)
+          weights=[list(np.load('prior/role%d.npz'%i).values()) for i in [17,91]]
+          def forecast(X):
+           f,m=features(X)
+           prob=sum(calc(f,m,w)[0] for w in weights)/2
+           assert np.allclose(prob.sum(1),1)
+           return [(keys[i],float(q[i])) for q in prob for i in [q.argmax()]]
+          cards=[];prices={};results={}
+          for r in kd.iter_races('2025-07-01','2026-10-31'):
+           f=r['features'];d=f['race'];i=str(r['race_id'])
+           cards.append((d['race_date'],d['deadline'],i,d['track'],row(f['entries'])))
+           prices[i]=r['final_odds']['2shafuku']
+           results[i]=r['labels']['payout_yen']['2shafuku']
+          cards.sort(key=lambda t:t[:3])
+          assert len(cards)==len(prices)==26413
+          pred=[v for batch in np.array_split(np.stack([c[-1] for c in cards]),50) for v in forecast(batch)]
+          print('RESULT forecast',len(pred),cards[0][:2],cards[-1][:2])
+          with gzip.open('out/forecast.csv.gz','wt') as f:
+           w=csv.writer(f);w.writerow(['date','time','id','venue','pair','probability'])
+           for c,p in zip(cards,pred):w.writerow([*c[:4],*p])
+          def run(price):
+           s=deque([1,2,3]);sets=1;n=hits=paid=cost=peak=need=0;summary=[];log=[];pnl=0
+           def record(done):
+            summary.append(dict(set=sets,n=n-start+1,hits=hits-h0,cost=cost-c0,paid=paid-p0,net=pnl,done=done,remaining=len(s),positiveFirst=pos,positiveLast=last,positiveCount=pc,peakProfit=high))
+           for c,(k,p) in zip(cards,pred):
+            day,time,i,venue=c[:4]
+            if p<.28:continue
+            odds=prices[i][k][0]
+            if odds<price:continue
+            n+=1
+            if len(s)==3 and n==1 or (log and log[-1]['done']):
+             start=n;h0=hits;c0=cost;p0=paid;pos=last=pc=high=0
+            l,r=s[0],s[-1];stake=(l+r)*100;peak=max(stake,peak);need=max(need,stake+cost-paid)
+            cost+=stake
+            pay=int(results[i].get(k,0));back=pay*(l+r);paid+=back;pnl+=back-stake
+            if pay:
+             hits+=1;s.popleft();s.pop()
+            else:s.append(l+r)
+            over=len(s)<=1
+            if pnl>0:
+             last=n-start+1;pos=pos or last;pc+=1
+            high=max(high,pnl)
+            log.append(dict(n=n,day=day,time=time,id=i,venue=venue,key=k,p=p,odds=odds,set=sets,step=n-start+1,left=l,right=r,stake=stake,pay100=pay,payout=back,setNet=pnl,balance=paid-cost,seqLength=len(s),done=over))
+            if over:
+             record(True);sets+=1;s=deque([1,2,3]);pnl=0
+           if not over:record(False)
+           for name,t in [('ledger',log),('sets',summary)]:
+            with open('out/'+name+str(price)+'.csv','w',encoding='utf-8-sig') as f:
+             w=csv.DictWriter(f,fieldnames=t[0].keys());w.writeheader();w.writerows(t)
+           print('RESULT',price,n,hits,cost,paid,paid-cost,100*paid/cost,peak,need)
+           for rec in summary:print('RESULT',price,rec)
+           for row in log:
+            if row['step']<=12 or row['step'] in [20,50,100] or row['stake']>100000:
+             print('RESULT step',price,row['set'],row['step'],row['day'],row['time'],row['stake'],row['payout'],row['setNet'],row['seqLength'])
+             if row['stake']>100000:break
+          for price in (3.0,3.5):run(price)
+          END
+          python -u run.py
+        env:
+          KEIRIN_SEVEN_BET_PRIVATE_KEY_PEM: ${{ secrets.KEIRIN_SEVEN_BET_PRIVATE_KEY_PEM }}
+          OPENBLAS_NUM_THREADS: '1'
+      - uses: actions/download-artifact@v4
+        with:
+          name: monte-verified
+          run-id: 50226035291
+          github-token: ${{ github.token }}
+          path: reference
+      - run: |
+          cat > verify.py <<'END'
+          import csv,gzip,json
+          for price in ('3.0','3.5'):
+           rows=list(csv.DictReader(open('out/ledger'+price+'.csv',encoding='utf-8-sig')))
+           old=list(csv.DictReader(gzip.open('reference/all_p_0.28_'+price+'.csv.gz','rt')))
+           assert len(rows)==len(old)
+           for a,b in zip(rows,old):
+            for k in ('id','day','time','key','set','stake','pay100','payout','balance','seqLength'):assert a[k]==b[k],(k,a,b)
+            assert a['done']==b['completed']
+           json.dump(rows,open(price+'.json','w'))
+           print('REPLAY MATCH',price,len(rows))
+          END
+          cat > ledger.js <<'END'
+          'use strict';
+          function account(rows){
+           let seq=[1,2,3],set=1,paid=0,total=0,hits=0,pending=null,count=0,seen=new Set(),history=[]
+           for(let r of rows){
+            let cost=100*(seq[0]+seq.at(-1))
+            if(pending||!Number.isSafeInteger(cost)||cost!==r.cost||seen.has(r.id)||!/^\d{16}$/.test(r.id)||!/^[a-z0-9_-]{1,38}$/.test(r.slug)||!/^\d{4}-\d\d-\d\d$/.test(r.day)||!/^\d\d:\d\d$/.test(r.deadline)||!/^[1-9]-[1-9]$/.test(r.key)||!Number.isFinite(r.odds)||!(r.pay===null||r.pay==='refund'||Number.isSafeInteger(r.pay)&&r.pay>=0))throw Error('記録が不正です')
+            seen.add(r.id)
+            let info={...r,set,seq,net:null}
+            if(r.pay===null)pending=r
+            else if(r.pay==='refund')info.net=0
+            else{
+             let back=r.pay*(r.cost/100)
+             count++;paid+=back;total+=cost;info.net=back-cost
+             if(r.pay){hits++;seq=seq.slice(1,-1)}else seq=seq.concat(cost/100)
+             if(seq.length<=1){info.done=true;set++;seq=[1,2,3]}
+            }
+            history.push(info)
+           }
+           return {history,seq,set,paid,total,hits,count,pending,next:100*(seq[0]+seq.at(-1))}
+          }
+          if(typeof module!=='undefined')module.exports=account
+          END
+          cat > app.js <<'END'
+          const account=require('./ledger.js'),assert=require('assert/strict')
+          for(const price of ['3.0','3.5']){
+           const r=require('./'+price+'.json')
+           const a=account(r.map(x=>({id:x.id,slug:'test',day:x.day,deadline:x.time,key:x.key,odds:+x.odds,cost:+x.stake,pay:+x.pay100})))
+           let net=0n
+           a.history.forEach((v,i)=>{
+            const x=r[i]
+            assert.equal(v.seq[0],+x.left);assert.equal(v.seq.at(-1),+x.right)
+            assert.equal(v.set,+x.set);assert.equal(!!v.done,x.done==='True')
+            net+=BigInt(v.net);assert.equal(net,BigInt(x.balance))
+           })
+           console.log('RESULT app verified',price,r.length,a.set-1,String(net),a.seq.length)
+          }
+          END
+          python verify.py
+          node app.js
+          cp run.py model.py verify.py ledger.js app.js prior/role*.npz out/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fresh-replay
+          path: out/
