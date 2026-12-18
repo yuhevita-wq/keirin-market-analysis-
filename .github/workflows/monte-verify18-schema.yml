@@ -1,0 +1,27 @@
+name: Check pre-race history schema
+on:
+  push:
+    branches: [research/monte-pair-replay-20261217]
+    paths: [.github/workflows/monte-verify18-schema.yml]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  model:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: |
+          python -u - <<'PY'
+          import keirin_data as kd
+          print('RESULT',kd.manifest().get('complete_races'))
+          for year in ['2021','2023','2026']:
+           r=next(kd.iter_races(year+'-01-01',year+'-12-31'),None)
+           if r:print('RESULT',year,list(r['features']['entries'][0]),list(r['features']['race']),list(r['labels']))
+          PY
+        env:
+          KEIRIN_SEVEN_BET_PRIVATE_KEY_PEM: ${{ secrets.KEIRIN_SEVEN_BET_PRIVATE_KEY_PEM }}
