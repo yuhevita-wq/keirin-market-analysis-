@@ -1,0 +1,179 @@
+name: Monte verified replay and four outcomes
+on:
+  push:
+    branches: [research/monte-pair-replay-20261217]
+    paths: [.github/workflows/monte-verify18.yml]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  model:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install numpy==2.3.5 scikit-learn==1.8.0 pandas==2.2.3
+      - uses: actions/download-artifact@v4
+        with:
+          name: all-pairs
+          run-id: 50213055593
+          github-token: ${{ github.token }}
+          path: prior
+      - run: |
+          cat > model.py <<'PY'
+          import numpy as np,itertools
+          pairs=list(itertools.combinations(range(1,10),2))
+          A,B=np.array(pairs).T
+          keys=['%d-%d'%ab for ab in pairs]
+          def row(entries):
+           x=np.zeros((10,25),'f')
+           for e in entries:
+            a=int(e['car_no'])
+            x[a]=[1]+[float(e[j] or 0) for j in 'score win_rate top2_rate top3_rate b_count s_count nige_count makuri_count sashi_count mark_count age term line_id line_position line_size first_count second_count third_count outside_count gear'.split()]+[a]+[int(e['style']==v) for v in ['逃','両','追']]
+           return x
+          def roles(x):
+           l=x[:,:,13];p=x[:,:,14];size=x[:,:,15]
+           s=(l[:,A]==l[:,B])&(l[:,A]>0)
+           a=np.minimum(p[:,A],p[:,B]);b=np.maximum(p[:,A],p[:,B])
+           return np.select([s&(a==1)&(b==2),s&(a==1),s,(size[:,A]==1)|(size[:,B]==1),b==1,(a==1)&(b==2),(a==2)&(b==2)],[0,1,2,3,4,5,6],7)
+          def features(x):
+           m=x[:,:,0];n=m.sum(1,keepdims=True);l=x[:,:,13];p=x[:,:,14];size=x[:,:,15]
+           same=(l[:,:,None]==l[:,None,:])&(l[:,:,None]>0)&(m[:,None,:]>0)
+           front=(p==1)&(size>1)
+           rival=(~same)&front[:,None,:]
+           back=same&(p[:,None,:]==2)
+           head=same&(p[:,None,:]==1)
+           z=[x[:,:,j] for j in [1,2,3,4,5,6,7,8,9,10,11,12,14,15,21,22,23,24]]+[p==1,p==2,p>=3,size==1]
+           for j in [1,2,3,4,5,7,8,9]:
+            v=x[:,:,j];z.extend([v-v.sum(1,keepdims=True)/n,((v[:,None,:]>v[:,:,None])*m[:,None,:]).sum(2)])
+            for cond in [head,back]:z.append((v[:,None,:]*cond).sum(2))
+            if j in (1,2,5,7,8):
+             u=(v[:,None,:]*rival).max(2);z.extend([u,(v[:,None,:]*head).sum(2)-u])
+           h=np.stack(z,-1).astype('f')
+           # Keep each rider's attributes attached to their line role.
+           swap=(p[:,A]>p[:,B])|((p[:,A]==p[:,B])&(x[:,A,1]<x[:,B,1]))
+           idx=np.arange(len(x))[:,None];a=h[idx,np.where(swap,B,A)];b=h[idx,np.where(swap,A,B)]
+           other=rival[:,A]&rival[:,B]
+           u=[np.broadcast_to(n,swap.shape),other.sum(2)]+[(other*x[:,None,:,j]).max(2) for j in [1,2,5,7,8]]
+           return np.concatenate([a,b,np.stack(u,-1),np.eye(8,dtype='f')[roles(x)]],-1).astype('f'),(m[:,A]*m[:,B])>0
+          def calc(F,M,pars):
+           mu,sd,W,b,V=pars
+           f=np.clip((F-mu)/sd,-6,6).reshape(-1,len(mu))
+           h=np.tanh(f@W+b);v=(h@V).reshape(M.shape);v[~M]=-1e6
+           q=np.exp(v-v.max(1,keepdims=True));q/=q.sum(1,keepdims=True)
+           assert np.allclose(q.sum(1),1,atol=1e-5)
+           return q,h,f
+          def predict(entries,pars):
+           q=calc(*features(row(entries)[None]),pars)[0][0]
+           return {k:float(v) for k,v in zip(keys,q) if v>0}
+          def train(X,Y,seed):
+           rng=np.random.default_rng(seed)
+           f,m=features(X[:3000]);u=f[m];mu=u.mean(0);sd=np.maximum(u.std(0),.05)
+           W=rng.normal(0,.06,(len(mu),32)).astype('f');b=np.zeros(32,'f');V=rng.normal(0,.1,(32,1)).astype('f')
+           pars=[mu,sd,W,b,V];mom=[0]*3;var=[0]*3;step=0
+           F,M=features(X)
+           groups=roles(X);truth=groups[np.arange(len(X)),Y]
+           for epoch in range(8):
+            order=rng.permutation(len(X))
+            for i in range(0,len(X),256):
+             t=order[i:i+256];step+=1
+             q,h,f=calc(F[t],M[t],pars)
+             match=groups[t]==truth[t,None]
+             inside=q*match
+             q+=.5*(q-inside/np.maximum(inside.sum(1,keepdims=True),1e-20))
+             q[np.arange(len(t)),Y[t]]-=1
+             e=q.reshape(-1,1)/len(t);dh=(e@V.T)*(1-h*h)
+             for j,g in enumerate([f.T@dh,dh.sum(0),h.T@e]):
+              mom[j]=.9*mom[j]+.1*g;var[j]=.999*var[j]+.001*g*g
+              pars[j+2]-=(.004 if epoch<6 else .001)*mom[j]/(1-.9**step)/(np.sqrt(var[j]/(1-.999**step))+1e-7)
+           return pars
+          PY
+          cat > audit.py <<'PY'
+          from model import *
+          import keirin_data as kd,pandas as pd,os,csv,gzip
+          from sklearn.ensemble import HistGradientBoostingClassifier
+          from collections import deque
+          os.makedirs('out',exist_ok=True)
+          raw=[]
+          for r in kd.iter_races('2025-07-01','2026-10-31'):
+           f=r['features'];d=f['race'];pay=r['labels']['payout_yen']['2shafuku'];k,=[k for k in pay if pay[k]>0]
+           raw.append((d['race_date'],d['deadline'],str(r['race_id']),row(f['entries']),r['final_odds']['2shafuku'],k,pay[k]))
+          raw.sort(key=lambda z:z[:3])
+          assert len(raw)==len(set(z[2] for z in raw))==26413
+          print('verified dates and IDs',len(raw),raw[0][:2],raw[-1][:2])
+          X=np.stack([a[3] for a in raw]);pars=[list(np.load('prior/role%d.npz'%i).values()) for i in (17,91)]
+          def forward(x):
+           F,M=features(x)
+           Q=np.mean([calc(F,M,p)[0] for p in pars],axis=0)
+           assert np.allclose(Q.sum(1),1,atol=1e-5)
+           return Q,M
+          Q,M=map(np.concatenate,zip(*(forward(x) for x in np.array_split(X,40))))
+          # Lock the ticket before consulting the price or result.
+          pick=Q.argmax(1)
+          G=roles(X)
+          prev=pd.read_csv('prior/structure.csv',dtype={'id':str}).set_index('id')
+          rows=[];features2=[]
+          for i,(day,time,id,x,book,y,pay) in enumerate(raw):
+           j=pick[i];k=keys[j];a,b=pairs[j];p=float(Q[i,j])
+           if x[a,14]>x[b,14]:a,b=b,a
+           g=G[i,j];opp=x[(x[:,14]==1)&(x[:,15]>1)&(x[:,13]!=x[a,13])&(x[:,13]!=x[b,13])]
+           masses=[Q[i,G[i]==c].sum() for c in range(8)]
+           alt=Q[i].copy();alt[j]=0
+           def keep(a):return alt[(A==a)|(B==a)].sum()
+           features2.append([p,p-alt.max(),keep(a),keep(b),1-p-keep(a)-keep(b),g,*masses,len(opp),*[max(opp[:,c],default=0) for c in [1,2,3,5,7,8]],*x[a,1:11],*x[b,1:11],x[a,15],x[b,15]])
+           o=book[k][0];v=int(pay) if k==y else 0
+           assert (len(book)==M[i].sum() and k==prev.at[id,'key'] and abs(p-prev.at[id,'p'])<1e-5 and o==prev.at[id,'odds'] and v==prev.at[id,'pay'])
+           win=y.split('-')
+           state=0 if k==y else 1 if str(a) in win else 2 if str(b) in win else 3
+           rows.append([day,time,id,k,p,g,o,v,state])
+          print('REPLAY MATCH',len(rows),int(M.sum()))
+          t=pd.DataFrame(rows,columns='day time id key p role odds pay state'.split())
+          tr=(t.day<'2026').to_numpy();te=~tr
+          Z=np.array(features2)
+          clf=HistGradientBoostingClassifier(max_iter=60,max_leaf_nodes=7,min_samples_leaf=120,l2_regularization=12,random_state=18,early_stopping=False)
+          clf.fit(Z[tr],t.state[tr])
+          R=clf.predict_proba(Z[te])
+          for i in range(4):t.loc[te,'stateP'+str(i)]=R[:,i]
+          t.to_csv('out/predictions.csv.gz',index=False)
+          summaries=[]
+          def replay(u,name,floor,price):
+           v=u[(u.odds>=price)&(u[floor[0]]>=floor[1])]
+           seq=deque([1,2,3]);done=peak=bank=balance=spent=hits=returned=0;first='';c100=''
+           path=f'{name}_{floor[0]}_{floor[1]}_{price}'
+           with gzip.open('out/'+path+'.csv.gz','wt') as f:
+            w=csv.writer(f);w.writerow('day time id key odds p pay100 set stake payout balance seqLength completed required'.split())
+            for z in v.itertuples():
+             stake=100*(seq[0]+seq[-1]);peak=max(peak,stake);bank=max(bank,stake-balance)
+             y=int(z.pay);back=stake//100*y;spent+=stake;returned+=back;balance+=back-stake
+             if stake>100000 and not c100:c100=z.day
+             if y:hits+=1;seq.popleft();seq.pop()
+             else:seq.append(stake//100)
+             over=len(seq)<=1
+             w.writerow([z.day,z.time,z.id,z.key,z.odds,getattr(z,floor[0]),y,done+1,stake,back,balance,len(seq),over,bank])
+             if over:
+              if not first:first=z.day
+              done+=1;seq=deque([1,2,3])
+           n=len(v)
+           result=dict(name=path,n=n,hits=hits,hitPct=round(100*hits/n,3) if n else None,flatROI=round(v.pay.mean(),3) if n else None,mcROI=round(100*returned/spent,3) if spent else None,sets=done,remaining=len(seq),peakStake=peak,required=bank,firstOver100k=c100,firstDone=first,spent=spent,returned=returned,net=balance)
+           print('RESULT',result);summaries.append(result)
+          for o in [3.,3.5]:
+           for f in [0.,.28,.30]:replay(t,'all',('p',f),o)
+           for c in ['p','stateP0']:replay(t[te],'2026',(c,.28),o)
+          pd.DataFrame(summaries).to_csv('out/summary.csv',index=False)
+          print('test period state model',t[te].groupby('role').state.value_counts())
+          PY
+          python -u audit.py
+          cp audit.py model.py prior/role*.npz out/
+          sha256sum out/* > checksums.txt
+          mv checksums.txt out/
+        env:
+          KEIRIN_SEVEN_BET_PRIVATE_KEY_PEM: ${{ secrets.KEIRIN_SEVEN_BET_PRIVATE_KEY_PEM }}
+          OMP_NUM_THREADS: '2'
+          OPENBLAS_NUM_THREADS: '1'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: monte-verified
+          path: out/
