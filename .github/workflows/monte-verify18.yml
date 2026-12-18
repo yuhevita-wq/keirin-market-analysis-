@@ -1,4 +1,4 @@
-name: Monte candidate pace, payout and hit rate audit
+name: Compare loss streaks and continuous sequences
 on:
   push:
     branches: [research/monte-pair-replay-20261217]
@@ -38,47 +38,46 @@ jobs:
           plans['補完最高値']=(np.where(p[:,0]>=.28,0,highest),.28)
           plans['補完同一組番']=(np.where(p[:,0]>=.28,0,np.where(keys[ix,highest]==keys[:,0],highest,0)),.28)
           plans['補完異なる組番']=(np.where((p[:,0]<.28)&(keys[ix,highest]!=keys[:,0]),highest,0),.28)
-          for t in [.27,.26,.25,.24,.22,.20]:
+          for t in [.35,.33,.32,.31,.30,.29,.27,.26,.25,.24,.22,.20]:
            plans['参考'+str(int(round(t*100)))]=(base,t)
           # Freeze one pair before applying price, including cases the baseline fails on price.
           locked={k:(a,p[ix,a]>=t) for k,(a,t) in plans.items()}
           prices=np.stack([x.odds for x in data],1);pays=np.stack([x.pay for x in data],1)
           orig=(p[:,0]>=.28)&(prices[:,0]>=3.5)
           dates=r.day.to_numpy();mins=r.time.str[:2].astype(int).to_numpy()*60+r.time.str[3:5].astype(int).to_numpy()
-          rows=[];months=[];metrics=[];extra=[];ci=[]
-          def score(t,y):
-           b=y[t];n=len(b);h=(b>0).sum()
-           if not n:return [0]*7
-           return [n,h,100*h/n,b.sum()/max(h,1)/100,b.mean(),b.sum()-100*n,max([len(list(g)) for k,g in itertools.groupby(b>0) if not k]+[0])]
-          for label,period in [('全期間',ix>=0),('2025後半',dates<'2026'),('2026',dates>='2026'),('2026前半',(dates>='2026')&(dates<'2026-07')),('2026後半',dates>='2026-07')]:
-           days,rev=np.unique(dates[period],return_inverse=True);nd=len(days)
-           s=np.random.default_rng(138).integers(nd,size=(3000,nd))
-           for name,(a,ok) in locked.items():
-            odds=prices[ix,a];y=pays[ix,a]
-            mask=ok&(odds>=3.5)&period
-            assert (mask[orig&period]).all() and (a[orig&period]==0).all()
-            add=mask&~orig
-            count=np.bincount(rev,weights=mask[period],minlength=nd)
-            diff=(mins[mask][1:]-mins[mask][:-1])[dates[mask][1:]==dates[mask][:-1]]
-            blocks=[len(set(dates[mask&(mins>=lo)&(mins<hi)])) for lo,hi in [(0,720),(720,1020),(1020,1440)]]
-            rows.append([label,name,nd,mask.sum()/nd,(count==0).sum(),(count<=1).sum(),(count>=5).sum(),np.median(diff),np.sum(diff>=180),*blocks,*score(mask,y)])
-            metrics.append([label,name,*score(add,y)])
-            if label=='2026':
-             byday=np.zeros((nd,3));np.add.at(byday,rev,np.column_stack([mask,mask*y,mask*(y>0)])[period])
-             n,b,h=byday[s].sum(1).T
-             if name=='現行':ref=b/n;href=h/n*100
-             ci.append([name,*np.quantile(b/n-ref,[.025,.975]),*np.quantile(h/n*100-href,[.025,.975])])
-            if label=='全期間':
-             for m in sorted(set(r.day.str[:7])):
-              t=mask&r.day.str.startswith(m).to_numpy()
-              months.append([m,name,*score(t,y),*score(t&~orig,y)])
-             for i in ix[add]:extra.append([name,dates[i],r.time.iat[i],r.id.iat[i],r.venue.iat[i],names[a[i]],keys[i,a[i]],p[i,a[i]],odds[i],y[i],p[i,0]])
-          cols='件数 的中 的中率 平均的中倍率 回収率 収支 最長連敗'.split()
-          for fn,header,items in [('pace','期間 方式 日数 1日平均 ゼロ日 1件以下の日 5件以上の日 同日間隔中央値分 同日180分以上の間隔数 正午前あり 12〜17時あり 17時以降あり'.split()+cols,rows),('extra','期間 方式'.split()+cols,metrics),('monthly',['月','方式']+cols+['追加'+k for k in cols],months),('interval','方式 回収差下 回収差上 的中差下 的中差上'.split(),ci),('added','方式 日 締切 ID 場 採用元 組番 確率 倍率 払戻 現行確率'.split(),extra)]:
-           pd.DataFrame(items,columns=header).round(5).to_csv('out/'+fn+'.csv',index=False,encoding='utf-8-sig')
-          print('RESULT',N,orig.sum(),len(plans))
+          from collections import deque
+          assert r[['day','time','id']].equals(r.sort_values(['day','time','id'])[['day','time','id']])
+          out=[];detail=[];mc=[]
+          for name,(a,ok) in locked.items():
+           ids=ix[ok&(prices[ix,a]>=3.5)]
+           for part,xs in [('全期間',ids),('2025年後半',ids[dates[ids]<'2026']),('2026年上半期',ids[(dates[ids]>='2026')&(dates[ids]<'2026-07')]),('2026年7月以降',ids[dates[ids]>='2026-07'])]:
+            y=pays[xs,a[xs]];n=len(y);h=int((y>0).sum())
+            dt=pd.to_datetime(r.day.iloc[xs]+' '+r.time.iloc[xs]).to_numpy()
+            runs=[]
+            for hit,group in itertools.groupby(range(n),lambda k:y[k]>0):
+             if hit:continue
+             chunk=list(group);j,k=chunk[0],chunk[-1]
+             days=(dt[k].astype('datetime64[D]')-dt[j].astype('datetime64[D]')).astype(int)+1
+             runs.append((len(chunk),days))
+             if part=='全期間' and len(chunk)>=5:detail.append([name,len(chunk),days,str(dt[j])[:16],str(dt[k])[:16],str(dt[k+1])[:16] if k+1<n else '未終了'])
+            c,dn=np.array(runs).T
+            days=464 if part=='全期間' else {'2025年後半':184,'2026年上半期':181,'2026年7月以降':99}[part]
+            out.append([name,part,n,round(n/days,2),h,round(h*100/n,2),round(y.sum()/100/h,3),round(y.mean(),2),max(c),sum(c>=5),sum(c>=10),sum(c>=15),sum(c>=20),round(sum(c>=10)*100/n,2),round(dn[c>=10].mean(),2) if any(c>=10) else 0,max(dn[c>=10],default=0),max(dn),sum(np.maximum(c-9,0)),round(sum(np.maximum(c-9,0))*100/n,2)])
+            if part!='全期間':continue
+            seq=deque([1,2,3]);closed=cost=paid=first=peak=tot=last=0
+            for z,v in enumerate(y,1):
+             units=seq[0]+seq[-1];stake=units*100;cost+=stake;paid+=int(v)*units;peak=max(peak,stake)
+             if stake>100000 and not first:first=z
+             if v:seq.popleft();seq.pop()
+             else:seq.append(units)
+             if len(seq)<=1:
+              closed+=1;last=z;tot=paid-cost;seq=deque([1,2,3])
+            mc.append([name,closed,last,tot,n-last,paid-cost-tot,len(seq),peak,first])
+          for fn,cols,vals in [('streaks','方式 期間 件数 日平均 的中 的中率 的中倍率 均等回収率 最長 5以上 10以上 15以上 20以上 100件当たり10以上 10以上平均日数 10以上最長日数 最長日数 10本目以降の外れ 同割合',out),('detail','方式 連敗 暦日数 初回 最後 次の的中',detail),('sequence','方式 完了数 最終完了位置 完了収支 未完了件数 未完了収支 残数 最大購入額 初回10万円超',mc)]:
+           pd.DataFrame(vals,columns=cols.split()).to_csv('out/'+fn+'.csv',index=False,encoding='utf-8-sig')
+          print('RESULT',len(plans),len(detail))
           PY
       - uses: actions/upload-artifact@v4
         with:
-          name: pace
+          name: streaks
           path: out/
