@@ -1,0 +1,63 @@
+name: Audit completed and open sets
+on:
+  push:
+    branches: [research/monte-pair-replay-20261217]
+    paths: [.github/workflows/monte-verify18-sets.yml]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  model:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: monte-verified
+          run-id: 50226035291
+          github-token: ${{ github.token }}
+          path: prior
+      - run: |
+          python3 - <<'PY'
+          """動画の数列を再現する仮想集計。実際の投票機能はありません。"""
+          from dataclasses import dataclass, field
+          @dataclass
+          class Series:
+              seq: list = field(default_factory=lambda:[1,2,3])
+              profit: int = 0
+              @property
+              def complete(self):
+                  return len(self.seq)<2
+              @property
+              def stake(self):
+                  return 0 if self.complete else 100*(self.seq[0]+self.seq[-1])
+              def settle(self,payout100):
+                  # 100円あたりの払戻。外れ0、返還・見送りはNone
+                  if payout100 is None:return
+                  if self.complete or payout100<0:raise ValueError('終了済み、または払戻が不正')
+                  u=self.stake//100
+                  self.profit+=u*(payout100-100)
+                  self.seq=self.seq[1:-1] if payout100 else self.seq+[u]
+          def example(history):
+              s=Series()
+              for h in history:s.settle(300*h)
+              return s
+          if __name__=='__main__':
+              x=example([0,0,1,1]);assert (x.seq,x.profit,x.stake)==([3],1500,0)
+              x=example([0,0,0,1]*2);assert (x.seq,x.profit,x.stake)==([3,4,5,7,9],-200,1200)
+              x.settle(None);assert x.stake==1200
+              print('動画の2例と見送りのテストに合格')
+
+          import csv,gzip
+          for x in ['3.0','3.5']:
+           s=Series();n=1;tot=amt=cnt=closed=back=0
+           for r in csv.DictReader(gzip.open('prior/all_p_0.28_'+x+'.csv.gz','rt')):
+            assert n==int(r['set']) and s.stake==int(r['stake'])
+            tot+=s.stake;amt+=int(r['payout']);cnt+=1
+            s.settle(int(r['pay100']))
+            assert len(s.seq)==int(r['seqLength']) and s.complete==(r['completed']=='True') and s.profit==amt-tot and back-closed+s.profit==int(r['balance'])
+            if s.complete:
+             print('RESULT',x,n,'complete',cnt,tot,amt,s.profit)
+             closed+=tot;back+=amt;n+=1;s=Series();tot=amt=cnt=0
+           print('RESULT',x,'closed',closed,back,100*back/closed if closed else None,'open',n,cnt,tot,amt,100*amt/tot,'remaining',len(s.seq),'total ROI',100*(back+amt)/(closed+tot))
+          PY
