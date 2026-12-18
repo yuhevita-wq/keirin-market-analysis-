@@ -1,4 +1,4 @@
-name: Test race dynamics and conditional finish models
+name: Trace other line finishers after partner dropout
 on:
   push:
     branches: [research/monte-pair-replay-20261217]
@@ -27,119 +27,37 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: pip install lightgbm==4.6.0 numpy==2.3.5 scikit-learn==1.8.0 pandas==2.2.3
+      - run: pip install numpy==2.3.5 pandas==2.2.3
       - run: |
-          python -u - <<'END'
-          import numpy as np,pandas as pd,os,itertools,lightgbm as lgb,keirin_data as kd
-          from scipy.special import softmax
-          from scipy.optimize import minimize_scalar
+          python - <<'PY'
+          import pandas as pd,numpy as np,os
           os.makedirs('out',exist_ok=True)
-          def save(n,x):pd.DataFrame(x).to_csv('out/'+n+'.csv',index=False,encoding='utf-8-sig')
-          data=np.load('match/matched.npz')
-          X,Y,B,D,P,info=[data[k] for k in ['X','Y','B','D','P','info']]
-          keys=list(itertools.combinations(range(1,10),2))
-          A,C=np.array(keys).T
-          L=X[:,:,14];role=X[:,:,12];mask=X[:,:,0]>0;size=X[:,:,13];score=X[:,:,1]
-          same=L[:,A]==L[:,C]
-          valid=mask[:,A]&mask[:,C]
-          tr=np.where(D<'2025-10')[0];cal=np.where((D>='2025-10')&(D<'2026'))[0];te=np.where(D>='2026')[0]
-          print('RESULT split',len(tr),len(cal),len(te))
-          def feat(t,kind,b=None):
-           if kind=='B':
-            i,j=np.where(mask[t]);r=t[i];return np.delete(X[r,j],14,axis=1),i,j,10
-           i,j=np.where(valid[t]);r=t[i];a=A[j];c=C[j]
-           # canonical order for same-line pairs by role and cross-line pairs by score
-           swap=np.where(same[r,j],role[r,a]>role[r,c],score[r,a]<score[r,c])
-           a,c=np.where(swap,c,a),np.where(swap,a,c)
-           u,v=X[r,a],X[r,c]
-           f=[np.delete(u,14,axis=1),np.delete(v,14,axis=1),same[r,j,None],(u-v)[:,[1,2,4,5,6,12,16,17]]]
-           if b is not None:
-            k=b[i];w=X[r,k]
-            f.extend([w[:,[1,2,4,5,6,9,12,13,18,19]],np.column_stack((k==a,k==c,L[r,k]==L[r,a],L[r,k]==L[r,c],w[:,1]-u[:,1],w[:,1]-v[:,1]))])
-           return np.column_stack(f).astype('f'),i,j,36
-          def train(kind):
-           f,i,j,n=feat(tr,kind,B[tr] if kind=='conditional' else None)
-           target=B if kind=='B' else Y
-           model=lgb.train(dict(objective='binary',num_threads=3,num_leaves=19,learning_rate=.06,min_data_in_leaf=120,lambda_l2=4,seed=2026,verbosity=-1),lgb.Dataset(f,label=(target[tr[i]]==j).astype(int)),num_boost_round=110)
-           def raw(t,b=None):
-            f,i,j,n=feat(t,kind,b)
-            o=np.full((len(t),n),-1e6);o[i,j]=model.predict(f,raw_score=True)
-            return o
-           z=raw(cal,B[cal] if kind=='conditional' else None)
-           temp=minimize_scalar(lambda w:-np.log(softmax(z*w,axis=1)[np.arange(len(cal)),target[cal]]+1e-15).mean(),bounds=(.15,2),method='bounded').x
-           print('RESULT model',kind,temp)
-           return lambda t,b=None:softmax(raw(t,b)*temp,axis=1)
-          pb=train('B')(te);direct=train('direct')(te);fn=train('conditional')
-          mixture=np.zeros_like(direct)
-          for k in range(1,10):
-           idx=np.where(mask[te,k])[0]
-           if len(idx):mixture[idx]+=pb[idx,k,None]*fn(te[idx],np.full(len(idx),k))
-          assert np.allclose(mixture.sum(1),1)
-          oracle=fn(te,B[te])
-          old=pd.read_csv('input/locked.csv.gz',dtype={'id':str});old=old[old.market=='2shafuku'].set_index('id')
-          prices={};want=set(info[te,1])
-          for r in kd.iter_races('2026-01-01','2026-10-31'):
-           rid=str(r['race_id'])
-           if rid in want:prices[rid]=r['final_odds']['2shafuku']
-          rows=[];metrics=[]
-          for name,q in [('previous',None),('direct',direct),('predictedB',mixture),('actualB_diagnostic_only',oracle)]:
-           if q is None:
-            top=old.loc[info[te,1]]
-            pick=np.array([keys.index(tuple(map(int,k.split('-')))) for k in top.key]);p=top.p.values
-           else:pick=q.argmax(1);p=q.max(1)
-           hit=pick==Y[te];o=np.array([prices[rid]['%d-%d'%keys[j]][0] for rid,j in zip(info[te,1],pick)])
-           if q is None:assert np.allclose(top.odds,o) and np.allclose(top.pay,hit*P[te])
-           for group,m in [('all',p>=0),('confident',p>=1/3),('eligible',(p>=1/3)&(o>=3.5))]:
-            h=hit[m];n=int(m.sum());w=P[te][m]*h
-            metrics.append(dict(model=name,group=group,n=n,hits=h.sum(),accuracy=h.mean(),estimate=p[m].mean(),roi=w.mean(),win_odds=w[h].mean()/100,longest=max([0]+[len(list(g)) for k,g in itertools.groupby(h) if not k]),logloss=-np.log(q[np.arange(len(te)),Y[te]]+1e-15).mean() if q is not None and group=='all' else None))
-           if name!='actualB_diagnostic_only':
-            for j,i in enumerate(te):
-             rows.append([name,D[i],info[i,1],'%d-%d'%keys[pick[j]],p[j],o[j],hit[j]*P[i],pb[j].argmax(),B[i]])
-          save('metrics',metrics)
-          save('predictions',pd.DataFrame(rows,columns='model day id key p odds payout predictedB actualB'.split()))
-          print('RESULT B',np.mean(pb.argmax(1)==B[te]),np.mean(X[te,:,2].argmax(1)==B[te]))
-          scenes=[]
-          for j,i in enumerate(te):
-           heads=np.where((role[i]==1)&(size[i]>1))[0]
-           if not len(heads):continue
-           first,second=map(int,info[i,3:5]);top={first,second}
-           for label,a in [('predB',pb[j].argmax()),('actualB',B[i]),('highB',heads[np.argmax(X[i,heads,2])])]:
-            if a not in heads:continue
-            partners=np.where((L[i]==L[i,a])&(role[i]==2))[0]
-            if len(partners)!=1:continue
-            c=partners[0]
-            rivals=[h for h in heads if h!=a]
-            other=max([X[i,h,2] for h in rivals]+[0])
-            case=('先頭→番手' if first==a else '番手→先頭') if top=={a,c} else '先頭だけ' if a in top else '番手だけ' if c in top else '両方圏外'
-            scenes.append(dict(id=info[i,1],day=D[i],label=label,case=case,wonB=int(a==B[i]),third=int(all(L[i,v]!=L[i,a] for v in top)),stronger=int(score[i,c]>score[i,a]),otherB_ge=int(other>=X[i,a,2]),rival_max_B=other,lead_B=X[i,a,2],method=info[i,2],winner_role=int(role[i,first]),pair_odds=prices[info[i,1]]['%d-%d'%tuple(sorted((a,c)))][0],pay=int(P[i]) if top=={a,c} else 0))
-          save('scenes',scenes)
-          save('B_accuracy',[dict(n=len(te),predicted=(pb.argmax(1)==B[te]).sum(),highest_B=(X[te,:,2].argmax(1)==B[te]).sum())])
-          a=pd.DataFrame(scenes)
-          a['both']=a['case'].str.contains('→')
-          a['risk']=a.rival_max_B-a.lead_B
-          a['rival']=np.select([a.risk< -5,a.risk<=0],['6+ lower','0-5 lower'],default='higher')
-          for name,cols in [('roles',['label','stronger','wonB']),('rivals',['label','rival']),('method',['label','method'])]:
-           g=a.groupby(cols)
-           b=g.agg(n=('id','size'),B_rate=('wonB','mean'),both=('both','mean'),outside=('third','mean'),flat_roi=('pay','mean'))
-           save(name,b.join(g['case'].value_counts().unstack(fill_value=0)).reset_index())
-          df=pd.DataFrame(rows,columns='model day id key p odds payout predictedB actualB'.split())
-          df['hit']=(df.payout>0).astype(int)
-          z=df.pivot(index=['day','id'],columns='model',values='hit')
-          tmp=[]
-          for other in ['direct','previous']:
-           delta=z.predictedB-z[other];u=delta.groupby(level=0).agg(['sum','size']).values
-           rng=np.random.default_rng(18);boot=u[rng.integers(len(u),size=(4000,len(u)))].sum(1)
-           lo,hi=np.quantile(boot[:,0]/boot[:,1],[.025,.975])
-           tmp.append(dict(base=other,change=delta.mean(),gain=(delta>0).sum(),loss=(delta<0).sum(),low=lo,high=hi))
-          save('paired',tmp)
-
-          END
-        env:
-          KEIRIN_SEVEN_BET_PRIVATE_KEY_PEM: ${{ secrets.KEIRIN_SEVEN_BET_PRIVATE_KEY_PEM }}
-          OPENBLAS_NUM_THREADS: '1'
-          OMP_NUM_THREADS: '3'
+          d=np.load('match/matched.npz')
+          X,B,info=[d[k] for k in ['X','B','info']]
+          q=pd.read_csv('input/locked.csv.gz',dtype={'id':str})
+          q=q[(q.market=='2shafuku')&(q.p>=1/3)].set_index('id')
+          rows=[]
+          for x,b,(day,i,method,h,k) in zip(X,B,info):
+           if i not in q.index:continue
+           t=q.loc[i];h,k=int(h),int(k)
+           a,c=sorted(map(int,t.key.split('-')),key=lambda a:x[a,12])
+           if x[a,14]!=x[c,14] or x[a,12]!=1 or x[c,12]!=2:continue
+           def role(v):
+            if v==a:return '先頭'
+            if v==c:return '番手'
+            if x[v,14]==x[a,14]:return '自ライン後位'
+            if x[v,13]==1:return '単騎'
+            return {1:'別線先頭',2:'別線番手'}.get(x[v,12],'別線後位')
+           keep='両方' if {a,c}=={h,k} else '先頭のみ' if a in [h,k] else '番手のみ' if c in [h,k] else '両方圏外'
+           other=(k if h in [a,c] else h)
+           rows.append(dict(day=day,id=i,eligible=int(t.odds>=3.5),B=int(a==b),B_role=role(b),kept=keep,first=role(h),second=role(k),other=role(other) if 'のみ' in keep else '-',other_won=int(other==h),method=method,same_result=int(x[h,14]==x[k,14]),result='%s-%s'%(h,k),ticket=t.key,odds=t.odds,p=t.p))
+          z=pd.DataFrame(rows)
+          z.to_csv('out/replacements.csv',index=False,encoding='utf-8-sig')
+          for name,cols in [('split',['eligible','B','kept','other']),('full',['eligible','B','kept','first','second','method','same_result'])]:
+           z.groupby(cols).size().reset_index(name='n').to_csv('out/'+name+'.csv',index=False,encoding='utf-8-sig')
+          print('RESULT',z.groupby(['eligible','B','kept']).size().to_dict())
+          PY
       - uses: actions/upload-artifact@v4
-        if: always()
         with:
-          name: tactics-results
+          name: other-line
           path: out/
