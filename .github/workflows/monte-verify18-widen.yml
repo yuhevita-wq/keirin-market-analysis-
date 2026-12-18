@@ -1,0 +1,96 @@
+name: Forecast coverage with a locked ticket before price
+on:
+  push:
+    branches: [research/monte-pair-replay-20261217]
+    paths: [.github/workflows/monte-verify18-widen.yml]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  model:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: rider-history
+          run-id: 50228300377
+          github-token: ${{ github.token }}
+          path: input
+      - run: |
+          cat > expand.py <<'END'
+          import csv,gzip,os,statistics,collections
+          from collections import deque
+          os.makedirs('out',exist_ok=True)
+          def read(n):
+           a=list(csv.DictReader(gzip.open('input/'+n+'.csv.gz','rt')))
+           for x in a:
+            for k in ['p','odds']:x[k]=float(x[k])
+            for k in ['hit','pay']:x[k]=int(x[k])
+           return a
+          h,b,m=map(read,['history','baseline','blend'])
+          assert len(h)==len(b)==len(m)==26413
+          days=sorted({x['day'] for x in h})
+          print('RESULT coverage',len(days),len(h),sum(x['p']>=.28 for x in h))
+          for t in zip(h,b,m):
+           assert len({x['id'] for x in t})==1
+           assert len({(x['pair'],x['pay'],x['odds']) for x in t})==len({x['pair'] for x in t})
+          def choose(a,c,d,mode):
+           # Inputs contain only card predictions. Price is checked once after locking a pair.
+           if mode=='history':return 0 if a[1]>=.28 else None
+           if mode=='old':return 1 if c[1]>=.28 else None
+           if mode=='max':return (0 if a[1]>=c[1] else 1) if max(a[1],c[1])>=.28 else None
+           if a[1]>=.28:return 0
+           if mode=='extend':return 1 if c[1]>=.28 else None
+           if mode=='three':return 1 if c[1]>=.28 else 2 if d[1]>=.28 else None
+           if mode=='agree26':return 0 if a[0]==c[0] and a[1]>=.26 else None
+           if mode=='26':return 0 if a[1]>=.26 else None
+           if mode=='full26':return 1 if c[1]>=.28 else 0 if a[0]==c[0] and a[1]>=.26 else None
+           if mode=='agree24':return 0 if a[0]==c[0] and a[1]>=.24 else None
+           raise ValueError()
+          def metrics(v):
+           return (len(v),sum(r['hit'] for r in v),round(100*sum(r['hit'] for r in v)/len(v),2) if v else None,round(sum(r['pay'] for r in v)/len(v),2) if v else None)
+          def write(path,rows):
+           with open('out/'+path+'.csv','w',encoding='utf-8-sig') as f:
+            w=csv.DictWriter(f,fieldnames=list(rows[0]));w.writeheader();w.writerows(rows)
+          out=[];annual=[]
+          for price in [3.,3.5]:
+           ref={x['id']:x['pair'] for x in h if x['p']>=.28 and x['odds']>=price}
+           for mode in ['history','old','extend','three','max','agree26','26','full26','agree24']:
+            locked=[]
+            for t in zip(h,b,m):
+             j=choose(*[(x['pair'],x['p']) for x in t],mode)
+             if j is not None:locked.append(dict(**t[j],source=['history','baseline','blend'][j]))
+            v=[x for x in locked if x['odds']>=price]
+            assert len(v)==len(set(x['id'] for x in v))
+            extra=[x for x in v if x['id'] not in ref]
+            count=collections.Counter(x['day'] for x in v);daily=[count[k] for k in days]
+            if mode not in ['max','old']:assert all(x['pair']==ref[x['id']] for x in v if x['id'] in ref) and len(v)==len(ref)+len(extra)
+            s=deque([1,2,3]);spent=paid=need=peak=done=0
+            for x in v:
+             stake=100*(s[0]+s[-1]);peak=max(peak,stake);need=max(need,spent-paid+stake)
+             spent+=stake;paid+=stake//100*x['pay']
+             if x['pay']:s.popleft();s.pop()
+             else:s.append(stake//100)
+             end=len(s)<=1
+             x.update(added=x['id'] not in ref,stake=stake,balance=paid-spent,completed=end,remaining=len(s))
+             if end:done+=1;s=deque([1,2,3])
+            if mode=='history':
+             prior=list(csv.DictReader(open('input/historyledger'+str(price)+'.csv',encoding='utf-8-sig')))
+             assert len(prior)==len(v) and all((x['id'],x['stake'],x['balance'])==(y['id'],int(y['stake']),int(y['balance'])) for x,y in zip(v,prior))
+            n,hits,rate,ret=metrics(v);ad,ah,ar,ay=metrics(extra)
+            name=mode+str(price);write(name,v)
+            out.append(dict(mode=mode,price=price,locked=len(locked),n=n,hits=hits,hitPct=rate,flatROI=ret,mcROI=round(100*paid/spent,2),sets=done,left=len(s),peak=peak,capital=need,days=len(days),zero=daily.count(0),median=statistics.median(daily),added=ad,extraHits=ah,extraHitPct=ar,extraROI=ay))
+            print('RESULT',name,n,rate,ret,round(100*paid/spent,2),done,len(s),'extra',ad,ah,ar,ay,'zero',daily.count(0))
+            for year in ['2025','2026']:
+             for group,rows in [('all',v),('additional',extra)]:
+              nn,hh,rr,yy=metrics([x for x in rows if x['day'].startswith(year)])
+              annual.append(dict(mode=mode,price=price,year=year,group=group,n=nn,hits=hh,hitPct=rr,flatROI=yy))
+          write('summary',out);write('annual',annual)
+          END
+          python3 expand.py
+          cp expand.py out/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: coverage
+          path: out/
