@@ -1,77 +1,84 @@
-name: Monte v3 mobile and ledger verification
+name: Monte line pair diagnostic
 on:
   push:
     branches: [research/monte-pair-replay-20261217]
     paths: [.github/workflows/monte-verify18.yml]
-permissions: {}
+permissions:
+  contents: read
+  actions: read
 jobs:
-  check:
+  model:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 60
     steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install lightgbm==4.6.0 numpy==2.3.5 scikit-learn==1.8.0 pandas==2.2.3
+      - uses: actions/download-artifact@v4
+        with:
+          name: context-pairs
+          run-id: 50231178114
+          github-token: ${{ github.token }}
+          path: input
       - run: |
-          pip install playwright
-          python -u - <<'PY'
-          from playwright.sync_api import sync_playwright
-          from urllib.parse import parse_qs,urlparse
-          import shutil
-          with sync_playwright() as s:
-           b=s.chromium.launch(executable_path=shutil.which('google-chrome'),args=['--no-sandbox'])
-           p=b.new_page(viewport={'width':360,'height':780},timezone_id='Asia/Tokyo')
-           p.set_default_timeout(9000)
-           p.on('pageerror',lambda x:print('PAGE ERROR',x))
-           def respond(route):
-            q=parse_qs(urlparse(route.request.url).query)
-            r={'id':'4720261215030009','slug':'matsusaka'}
-            if 'result' in q:v={'wins':{'3-7':440}}
-            elif 'id' not in q:v={'races':[r]}
-            else:v=dict(deadline='23:59',stamp='2026-12-17T10:00:00+09:00',lines=[[1,2],[3,7],[4,5,6]],names={'3':'テスト','7':'テスト'},key='3-7',coverage=7,entries=7,through='2026-12-17',odds=3.2,score=.29,version=3,added=5064,excluded=169,synced=True)
-            route.fulfill(json=v)
-           p.route('**/api/day?*',respond)
-           p.goto('https://haruq-monte-lab.vercel.app/')
-           p.wait_for_timeout(1000)
-           print(p.locator('body').inner_text()[:530])
-           assert p.evaluate('document.documentElement.scrollWidth')<=360
-           assert p.locator('#floor').input_value()=='28'
-           assert p.locator('#price').input_value()=='3.5'
-           assert p.locator('#buy').count()==0
-           p.select_option('#price','3')
-           assert p.locator('#buy').count()==1
-           p.select_option('#floor','30')
-           assert p.locator('#buy').count()==0
-           p.select_option('#floor','28')
-           p.click('#buy');p.click('#confirm button[type=button]')
-           assert p.evaluate('rows.length')==0
-           p.click('#buy');p.click('#confirm .go')
-           p.reload();p.wait_for_selector('#manual')
-           assert p.evaluate('rows.length')==1
-           p.click('#manual');p.select_option('#kind','miss');p.click('#confirm .go')
-           assert p.evaluate('acc.next')==500
-           assert p.evaluate('totals(acc).map(g=>g.spent)')==[0,400,400]
-           p.click('#next');p.wait_for_timeout(300)
-           assert p.evaluate('acc.next')==500
-           p.click('#records');p.click('#revert');p.click('#confirm .go');p.click('#hist button')
-           assert p.evaluate('acc.next')==400
-           p.click('#today');p.click('#buy');p.click('#confirm .go')
-           p.evaluate('delta=86400000')
-           p.click('#check');p.wait_for_function('acc.hits===1')
-           assert p.evaluate('acc.paid')==1760 and p.evaluate('acc.set')==2
-           p.reload();p.wait_for_timeout(350)
-           assert p.evaluate('acc.hits')==1 and p.evaluate('acc.paid')==1760
-           assert p.evaluate('totals(acc).map(g=>g.spent)')==[400,0,400]
-           p.unroute('**/api/day?*')
-           p.reload()
-           p.wait_for_function("cards.some(r=>r.version===3&&r.coverage>0&&r.odds>0)",timeout=75000)
-           print('RESULT STATUS',p.locator('#freshness').inner_text(),p.evaluate('cards.filter(r=>r.version===3).map(r=>[r.through,r.coverage,r.entries,r.synced]).slice(0,4)'))
-           assert p.evaluate('cards.some(r=>r.version===3&&r.synced&&r.added>=5064)')
-           print('LIVE PAGE',p.locator('#info').inner_text(),p.locator('#view').inner_text()[:300])
-           assert p.evaluate('document.documentElement.scrollWidth')<=360
-           assert p.evaluate('acc.hits')==1
-           p.evaluate("load('2026-10-02')")
-           p.wait_for_function("cards.some(x=>x.id==='8520260930030002')")
-           p.evaluate("choose(cards.find(x=>x.id==='8520260930030002'))")
-           p.wait_for_selector('.resultbox',timeout=30000)
-           assert p.evaluate("cards.find(x=>x.id===current).review.reference.key")=='1-5'
-           assert p.locator('#buy').count()==0 and p.evaluate('acc.paid')==1760
-           print('RESULT PASS mobile, threshold, cancel, persistence, manual, date carry, undo, automatic settlement, no duplicate')
+          python - <<'PY'
+          import keirin_data as kd,csv,gzip
+          read=lambda name:{r['id']:r for r in csv.DictReader(gzip.open('input/'+name+'.csv.gz','rt'))}
+          new,old=read('context'),read('current')
+          rows=[]
+          for r in kd.iter_races('2025-07-01','2026-10-07'):
+           i=str(r['race_id'])
+           if i not in new:continue
+           a=new[i];b=old[i];e={int(x['car_no']):x for x in r['features']['entries']}
+           def role(k):
+            x,y=[e[int(z)] for z in k.split('-')]
+            if not x['line_id'] or x['line_id']!=y['line_id']:return 2
+            return int({x['line_position'],y['line_position']}!={1,2})
+           truth,=[k for k,v in r['labels']['payout_yen']['2shafuku'].items() if v>0]
+           o={k:v[0] for k,v in r['final_odds']['2shafuku'].items() if v[0]>0}
+           fav=min(o,key=o.get)
+           for name,z in [('v3',a),('v2',b)]:
+            k=z['pair'];p=float(z['p']);price=float(z['odds'])
+            assert int(z['hit'])==(truth==k)
+            rows.append([name,i,role(k),role(truth),role(fav),k==truth,k==fav,truth==fav,p,price,int(z['pay']),p>=.28 and price>=3.5,len(e),len(set(v['line_id'] for v in e.values() if v['line_size']>=2)),len(set(k.split('-'))&set(truth.split('-')))])
+          assert len(rows)==52826,len(rows)
+          with gzip.open('out.csv.gz','wt') as f:
+           w=csv.writer(f);w.writerow('model id pick actual fav hit agreed favhit p odds pay buy field lines overlap'.split());w.writerows(rows)
+          for name in ['v2','v3']:
+           for target in [False,True]:
+            sub=[x for x in rows if x[0]==name and (not target or x[11])]
+            print('AUDIT',name,target,len(sub),[sum(x[j]==0 for x in sub) for j in [2,3,4]],sum(x[5] for x in sub))
           PY
+        env:
+          KEIRIN_SEVEN_BET_PRIVATE_KEY_PEM: ${{ secrets.KEIRIN_SEVEN_BET_PRIVATE_KEY_PEM }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hist
+          path: out.csv.gz
+  live:
+    runs-on: ubuntu-latest
+    steps:
+      - run: pip install requests
+      - run: |
+          python - <<'PY'
+          from concurrent.futures import ThreadPoolExecutor
+          import requests,json
+          u='https://haruq-monte-lab.vercel.app/api/day?d=2026-12-18'
+          cards=requests.get(u,timeout=25).json()['races']
+          def get(c):
+           uri=u+'&id='+c['id']+'&slug='+c['slug']
+           try:
+            x=requests.get(uri,timeout=35).json()
+            if x.get('closed'):x=requests.get(uri+'&review=1',timeout=35).json()
+            return dict(c,**x)
+           except Exception:return c
+          with ThreadPoolExecutor(3) as p:data=list(p.map(get,cards))
+          print('AUDIT today',len(data),sum('wins' in r for r in data))
+          json.dump(data,open('today.json','w'))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: today
+          path: today.json
