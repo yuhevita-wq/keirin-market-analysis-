@@ -1,4 +1,4 @@
-name: Compare line roles, prices and pre-odds single picks
+name: Pre-price single pair learning with past payout and conditional hit targets
 on:
   push:
     branches: [research/monte-pair-replay-20261217]
@@ -229,36 +229,68 @@ jobs:
           odds=np.array([[prices[i].get(k,0) for k in keys] for _,_,i,_ in cards],float)
           pay=np.array([sum(results[i].values()) for _,_,i,_ in cards])[:,None]*hit
           assert (odds[valid]>0).all()
-          label=np.array(['筋','同線先頭と3番手以降','同線その他','単騎絡み','別線先頭同士','別線先頭と番手','別線番手同士','別線その他'])
-          def metrics(q,o,h,y):
-           n=len(h);m=int(h.sum())
-           return [n,m,round(100*q.mean(),3),round(100*h.mean(),3),round(100*(1/o).mean(),3),round(y.sum()/100/m,3) if m else None,round(y.mean(),3),int(y.sum()-100*n)]
-          cols=['件数','的中','平均推定％','実測％','平均損益分岐％','的中平均倍率','均等回収率％','均等収支円']
-          out=[]
-          for name,mask in [('全組番',valid),('筋以外',g!=0),('別線単騎含む',g>=3)]+[(s,g==j) for j,s in enumerate(label)]:
-           for lo,hi in [(0,1e8),(0,3.5),(3.5,4),(4,5),(5,7),(7,10),(10,15),(15,30),(30,1e8)]:
-            t=valid&mask&(odds>=lo)&(odds<hi)
-            if t.any():out.append([name,lo,hi]+metrics(q[t],odds[t],hit[t],pay[t]))
-          pd.DataFrame(out,columns=['分類','倍率以上','倍率未満']+cols).to_csv('out/odds.csv',encoding='utf-8-sig',index=False)
-          out=[]
-          base=(q[idx,best]>=.28)&(odds[idx,best]>=3.5)&(g[idx,best]==0)
-          for name,j in picks.items():
-           v=q[idx,j];o=odds[idx,j];h=hit[idx,j];y=pay[idx,j]
-           for part,sel in [('全期間',idx>=0),('前半',d<'2026-01'),('後半',d>='2026-01')]:
-            for band,test in [('全件',idx>=0),('倍率のみ',o>=3.5),('現行条件',(o>=3.5)&(v>=.28)),('筋購入対象と同一R',base),('筋購入対象と同一Rで3.5倍以上',base&(o>=3.5)),('筋以外が条件該当した同一R',(q[idx,picks['筋以外']]>=.28)&(odds[idx,picks['筋以外']]>=3.5)&(picks['筋以外']>=0))]:
-             t=sel&test&(j>=0)
-             if t.any():out.append([name,part,band]+metrics(v[t],o[t],h[t],y[t]))
-          pd.DataFrame(out,columns=['選び方','期間','条件']+cols).to_csv('out/picks.csv',encoding='utf-8-sig',index=False)
-          out=[]
-          for name,t in [('全件',idx>=0),('筋購入対象',base),('購入対象',(q[idx,best]>=.28)&(odds[idx,best]>=3.5))]:
-           for j,s in enumerate(label):
-            mass=(q*(g==j)).sum(1)
-            out.append([name,s,t.sum(),(g[idx,best][t]==j).sum(),(g[idx,truth][t]==j).sum(),round(100*mass[t].mean(),3),round(100*(g[idx,truth][t]==j).mean(),3)])
-          pd.DataFrame(out,columns=['条件','分類','件数','1位件数','決着件数','全組番推定合計％','実測％']).to_csv('out/mass.csv',encoding='utf-8-sig',index=False)
-          print('RESULT',N,valid.sum(),base.sum())
+          import lightgbm as lgb
+          # Fixed training cut, no current prices as inputs
+          train=d<'2026-01-01';test=~train
+          ii,jj=np.where(valid)
+          F=np.concatenate([features(x[t])[0][valid[t]] for t in np.array_split(idx,64)])
+          base=q[ii,jj].astype(float)
+          F=np.column_stack([base,q.max(1)[ii],(q*q).sum(1)[ii],F]).astype('f')
+          learn=train[ii]
+          def fit(mask,y,objective='regression',offset=None,n=110):
+           data=lgb.Dataset(F[mask],label=y[mask],init_score=None if offset is None else offset[mask])
+           m=lgb.train(dict(objective=objective,learning_rate=.05,num_leaves=12,min_data_in_leaf=220,lambda_l2=10,feature_fraction=.82,num_threads=3,seed=705,verbosity=-1,force_col_wise=True),data,num_boost_round=n)
+           return m.predict(F,raw_score=True)
+          def grid(v):
+           t=np.zeros_like(q,dtype=float);t[ii,jj]=v;return t
+          def norm(v):return v/v.sum(1,keepdims=True)
+          o=odds[ii,jj];y=hit[ii,jj].astype(float)
+          market=norm(grid(np.exp(fit(learn,-np.log(o)))))
+          logit=lambda t:np.log(t/(1-t))
+          sig=lambda t:1/(1+np.exp(-t))
+          b=logit(base)
+          corr=fit(learn,y,'binary',b,45)
+          adjust=norm(grid(sig(b+corr)))
+          # Infer chance of hitting when the selected pair will clear the price floor.
+          conditional=grid(sig(b+fit(learn&(o>=3.5),y,'binary',b,70)))
+          blend=(q+market)/2
+          # Pre-price proxy for payout if the floor clears, learned only from past prices
+          mult=grid(np.exp(fit(learn&(o>=3.5),np.log(o))))
+          def value(p):
+           return np.where(p>=.28,p*mult,-1).argmax(1)
+          choices=[('現行',q,best),('過去人気併用',blend,blend.argmax(1)),('的中誤差補正',adjust,adjust.argmax(1)),('倍率到達時の的中率',conditional,conditional.argmax(1)),('推定払戻で順位付け',q,value(q)),('倍率到達時の的中率と払戻',conditional,value(conditional))]
+          summary=[];details=[];monthly=[];samples={}
+          for name,prob,j in choices:
+           v=prob[idx,j]
+           ok=test&(v>=.28)&(odds[idx,j]>=3.5)
+           if name=='現行':old=ok;assert ok.sum()==867 and pay[idx[ok],j[ok]].sum()==81280
+           print('RESULT',name,ok.sum(),flush=True)
+           samples[name]=np.stack([ok,ok*pay[idx,j],ok*hit[idx,j]],axis=1)
+           for a in idx[ok]:
+            details.append([name,*cards[a],keys[j[a]],v[a],odds[a,j[a]],pay[a,j[a]],int(old[a]),int(j[a]!=best[a])])
+           for period,t in [('全体',test),('1〜6月',test&(d<'2026-07')),('7月以降',d>='2026-07'),('追加',~old),('除外した現行',old&~ok)]:
+            sub=ok&t;k=j;est=v
+            if period=='除外した現行':sub=t;k=best;est=q.max(1)
+            a=idx[sub];n=len(a)
+            if not n:continue
+            amt=pay[a,k[a]];h=int((amt>0).sum())
+            summary.append([name,period,n,h,round(100*h/n,2),round(100*est[a].mean(),2),round(amt.sum()/100/max(h,1),3),round(amt.mean(),2),int(amt.sum()-n*100),round((amt.sum()-np.sort(amt)[-3:].sum())/n,2),int((k[a]!=best[a]).sum())])
+           for m0 in sorted(set(d0[:7] for d0 in d[test])):
+            a=idx[ok&np.char.startswith(d,m0)];amt=pay[a,j[a]]
+            monthly.append([name,m0,len(a),int((amt>0).sum()),int(amt.sum()-100*len(a))])
+          for n0,cols,body in [('scores','方式 期間 件数 的中 的中率 平均推定 的中平均倍率 回収率 収支 上位3払戻ゼロ回収率 組番変更',summary),('detail','方式 日 締切 ID 場 組番 確率 倍率 払戻 現行対象 組番変更',details),('months','方式 月 件数 的中 収支',monthly)]:
+           pd.DataFrame(body,columns=cols.split()).to_csv('out/'+n0+'.csv',index=False,encoding='utf-8-sig')
+          u,inv=np.unique(d[test],return_inverse=True)
+          rng=np.random.default_rng(711);s=rng.integers(0,len(u),(4000,len(u)));ci=[]
+          for name,z in samples.items():
+           byday=np.zeros((len(u),3));np.add.at(byday,inv,z[test])
+           n,r,h=byday[s].sum(1).T
+           if not n.min():continue
+           if name=='現行':ref=r/n;href=100*h/n
+           ci.append([name,*np.round(np.quantile(r/n-ref,[.025,.975]),2),*np.round(np.quantile(100*h/n-href,[.025,.975]),2)])
+          pd.DataFrame(ci,columns='方式 回収率差下限 回収率差上限 的中率差下限 的中率差上限'.split()).to_csv('out/interval.csv',index=False,encoding='utf-8-sig')
           END
           python -u fit.py
-
         env:
           KEIRIN_SEVEN_BET_PRIVATE_KEY_PEM: ${{ secrets.KEIRIN_SEVEN_BET_PRIVATE_KEY_PEM }}
           OPENBLAS_NUM_THREADS: '1'
@@ -266,5 +298,5 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: line-odds
+          name: preprice
           path: out/
