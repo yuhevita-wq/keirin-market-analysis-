@@ -1,0 +1,88 @@
+name: Verify deployed JS and historical ledger step by step
+on:
+  push:
+    branches: [research/monte-pair-replay-20261217]
+    paths: [.github/workflows/monte-verify18-cross.yml]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  model:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: monte-verified
+          run-id: 50226035291
+          github-token: ${{ github.token }}
+          path: prior
+      - run: |
+          cat > ledger.js <<'END'
+          'use strict';
+          function account(rows){
+           let seq=[1,2,3],set=1,paid=0,total=0,hits=0,pending=null,count=0,seen=new Set(),history=[]
+           for(let r of rows){
+            let cost=100*(seq[0]+seq.at(-1))
+            if(pending||!Number.isSafeInteger(cost)||cost!==r.cost||seen.has(r.id)||!/^\d{16}$/.test(r.id)||!/^[a-z0-9_-]{1,38}$/.test(r.slug)||!/^\d{4}-\d\d-\d\d$/.test(r.day)||!/^\d\d:\d\d$/.test(r.deadline)||!/^[1-9]-[1-9]$/.test(r.key)||!Number.isFinite(r.odds)||!(r.pay===null||r.pay==='refund'||Number.isSafeInteger(r.pay)&&r.pay>=0))throw Error('記録が不正です')
+            seen.add(r.id)
+            let info={...r,set,seq,net:null}
+            if(r.pay===null)pending=r
+            else if(r.pay==='refund')info.net=0
+            else{
+             let back=r.pay*(r.cost/100)
+             count++;paid+=back;total+=cost;info.net=back-cost
+             if(r.pay){hits++;seq=seq.slice(1,-1)}else seq=seq.concat(cost/100)
+             if(seq.length<=1){info.done=true;set++;seq=[1,2,3]}
+            }
+            history.push(info)
+           }
+           return {history,seq,set,paid,total,hits,count,pending,next:100*(seq[0]+seq.at(-1))}
+          }
+          if(typeof module!=='undefined')module.exports=account
+          END
+          cat > test.js <<'END'
+          const check=require('assert/strict'),account=require('./ledger.js')
+          for(const raw of require('./rows.json')){
+           const rows=raw.map(r=>({id:r.id,key:r.key,day:r.day,deadline:r.time,slug:'test',odds:+r.odds,pay:+r.pay100,cost:+r.stake}))
+           const a=account(rows)
+           let seq=[1,2,3],balance=0n,diff=0,err=0,hits=0,lowest=Infinity,run=0,max=0
+           a.history.forEach((v,i)=>{
+            let r=raw[i]
+            check.deepEqual(v.seq,seq);check.equal(v.set,+r.set)
+            check.equal(100*(seq[0]+seq.at(-1)),v.cost)
+            check.equal(BigInt(v.cost/100)*BigInt(v.pay),BigInt(r.payout))
+            balance+=BigInt(r.payout)-BigInt(v.cost)
+            check.equal(balance,BigInt(r.balance))
+            if(v.pay){seq=seq.slice(1,-1)}else seq.push(v.cost/100)
+            check.equal(seq.length,+r.seqLength);check.equal(!!v.done,r.completed==='True')
+            if(v.set===3){lowest=Math.min(lowest,seq.length);if(v.pay)hits++;run=v.pay?run+1:0;max=Math.max(run,max)}
+            if(rows.length<20||i>=4&&i<=11)console.log('RESULT',rows.length,i+1,v.cost,v.pay,seq.join(','),String(balance))
+            if(seq.length<=1)seq=[1,2,3]
+           })
+           check.deepEqual(seq,a.seq)
+           if(rows.length===16){check.equal(a.set,2);check.equal(balance,8300n);check.equal(a.next,400)}
+           if(rows.length===3)check.deepEqual(seq,[2,3,5])
+           console.log('RESULT PASS',rows.length,'sets',a.set-1,'remaining',seq.length,'set3 hits/minLength/maxWinRun',hits,lowest,max,'JS net error yen',String(BigInt(a.paid-a.total)-balance))
+          }
+          END
+          cat > test.py <<'END'
+          from collections import deque
+          import csv,gzip,json,os
+          from types import SimpleNamespace
+          os.mkdir('out')
+          class Rows:
+           def __init__(self,pays):self.pays=pays
+           def __getitem__(self,x):return self
+           def itertuples(self):return [SimpleNamespace(day='2026-01-01',time='10:00',id=str(i).zfill(16),key='1-2',odds=3.,p=.3,pay=y) for i,y in enumerate(self.pays)]
+           def __len__(self):return len(self.pays)
+          source=open('prior/audit.py').read()
+          exec(source[source.index('def replay('):source.index(' n=len(v)')])
+          for name,pays in [('ten',[0]*10+[300]*6),('miss',[0,300,0])]:
+           u=Rows(pays);u.odds=u.p=3.
+           replay(u,name,('p',0),3)
+          files=['out/ten_p_0_3.csv.gz','out/miss_p_0_3.csv.gz','prior/all_p_0.28_3.0.csv.gz','prior/all_p_0.28_3.5.csv.gz']
+          json.dump([list(csv.DictReader(gzip.open(f,'rt'))) for f in files],open('rows.json','w'))
+          END
+          python3 test.py
+          node test.js
