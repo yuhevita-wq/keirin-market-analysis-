@@ -1,0 +1,64 @@
+name: Matched forecast comparisons by date
+on:
+  push:
+    branches: [research/monte-pair-replay-20261217]
+    paths: [.github/workflows/monte-verify18-matched2.yml]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  model:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: rider-history
+          run-id: 50228300377
+          github-token: ${{ github.token }}
+          path: input
+      - run: |
+          cat > compare.py <<'END'
+          import csv,gzip,random,collections,statistics,os
+          def load(n):
+           return {x['id']:x for x in csv.DictReader(gzip.open('input/'+n+'.csv.gz','rt'))}
+          a=load('baseline')
+          assert len(a)==26413
+          os.makedirs('check',exist_ok=True)
+          for n in ['history','blend']:
+           b=load(n)
+           assert a.keys()==b.keys()
+           rows=[]
+           for k,x in a.items():
+            y=b[k];assert x['day']==y['day']
+            if x['pair']==y['pair']:
+             assert x['pay']==y['pay'] and x['odds']==y['odds']
+            else:
+             assert not(int(x['hit']) and int(y['hit']))
+             rows.append([x['day'],x['time'],k,x['venue'],x['pair'],y['pair'],int(x['hit']),int(y['hit']),float(x['p']),float(y['p']),float(x['odds']),float(y['odds'])])
+           with open('check/'+n+'.csv','w',encoding='utf-8-sig') as f:
+            w=csv.writer(f);w.writerow('日付 締切 ID 場 旧組番 新組番 旧的中 新的中 旧推定 新推定 旧倍率 新倍率'.split());w.writerows(rows)
+           for year in ['20','2025','2026']:
+            for cut in [0,3,3.5]:
+             valid=[r for r in rows if r[0].startswith(year) and (not cut or min(r[8:10])>=.28 and min(r[10:])>=cut)]
+             print('RESULT changed',n,year,cut,len(valid),sum(r[6] for r in valid),sum(r[7] for r in valid))
+           byday=collections.defaultdict(lambda:[0,0])
+           for k,x in a.items():
+            z=byday[x['day']];z[0]+=int(b[k]['hit'])-int(x['hit']);z[1]+=1
+           rng=random.Random(118);vals=list(byday.values());dist=[]
+           for _ in range(4000):
+            diff,count=zip(*rng.choices(vals,k=len(vals)));dist.append(100*sum(diff)/sum(count))
+           print('RESULT delta interval',n,sorted(dist)[100],sorted(dist)[3899])
+          for n in ['baseline','history','blend']:
+           for cut in ['3.0','3.5']:
+            t=list(csv.DictReader(open('input/'+n+'ledger'+cut+'.csv',encoding='utf-8-sig')))
+            print('RESULT time overlap',n,cut,len(t)-len(set((r['day'],r['time']) for r in t)))
+          END
+          mkdir -p check
+          set -o pipefail
+          python3 compare.py | tee check/report.txt
+          cp compare.py check/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: matched-picks
+          path: check/
