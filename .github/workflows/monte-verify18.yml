@@ -1,16 +1,20 @@
-name: Audit historical finish method and SB columns
+name: Test race dynamics and conditional finish models
 on:
   push:
     branches: [research/monte-pair-replay-20261217]
     paths: [.github/workflows/monte-verify18.yml]
 permissions:
   contents: read
+  actions: read
 jobs:
   data:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
         with:
+          path: source
           ref: 87447a2f946857e19c47f67b6579461cb4a3eb9c
           sparse-checkout: |
             data/rider_condition_2025_202610_full
@@ -18,24 +22,104 @@ jobs:
             data/2025/s_class_f1_all_parts
             data/2026_future_block1/s_class_f1_20260701_20260830
             data/a_class_12
+      - uses: actions/download-artifact@v4
+        with:
+          name: seven-fresh
+          run-id: 50304499874
+          github-token: ${{ github.token }}
+          path: input
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install lightgbm==4.6.0 numpy==2.3.5 scikit-learn==1.8.0 pandas==2.2.3
       - run: |
-          python - <<'PY'
+          python -u - <<'END'
+          import numpy as np,pandas as pd,keirin_data as kd,os,itertools,collections,zipfile,io,csv,unicodedata
           from pathlib import Path
-          import zipfile,csv,collections
-          types=collections.Counter();seen=set()
-          for p in Path('data').rglob('*'):
-           if not p.is_file():continue
-           folder=p.parts[1];types[folder,p.suffix]+=1
-           if (folder,p.suffix) in seen:continue
+          os.makedirs('out',exist_ok=True)
+          def save(name,x):
+           pd.DataFrame(x).to_csv('out/'+name+'.csv',index=False,encoding='utf-8-sig')
+          def norm(s):return unicodedata.normalize('NFKC',str(s)).strip()
+          data={};bad=set();ct=collections.Counter()
+          def parse(f):
+           for r in csv.DictReader(io.TextIOWrapper(f,encoding='utf-8-sig')):
+            if not {'sb','race_id','car_no','finish_position','winning_method'}<=r.keys():break
+            try:
+             i=norm(r['race_id']);a=int(r['car_no']);k=int(r['finish_position'])
+            except:continue
+            rec=(k,'B' in norm(r['sb']).upper(),norm(r['winning_method']))
+            d=data.setdefault(i,{})
+            if a in d and d[a]!=rec:bad.add(i)
+            d[a]=rec
+            ct['sb_'+norm(r['sb'])]+=1
+          import gzip
+          for p in Path('source/data').rglob('*.csv.gz'):
+           print('RESULT fields',p.name,gzip.open(p,'rt').readline()[:600]);parse(gzip.open(p,'rb'))
+          for p in Path('source/data').rglob('*'):
            if p.suffix=='.zip':
             with zipfile.ZipFile(p) as z:
-             print('RESULT',str(p),z.namelist()[:6])
-             for k in z.namelist():
-              if 'result' in k and k.endswith('.csv'):print('RESULT',z.open(k).readline()[:500]);break
-           elif p.suffix=='.csv':
-            if 'result' not in p.name:continue
-            print('RESULT',p,p.open().readline()[:500])
-           else: print('RESULT',p)
-           seen.add((folder,p.suffix))
-          print('RESULT',types)
-          PY
+             for name in z.namelist():
+              if name.endswith('results.csv'):parse(z.open(name))
+           elif p.name=='results.csv':parse(p.open('rb'))
+          print('RESULT raw',len(data),len(bad),ct.most_common(8))
+          from scipy.special import softmax
+          import lightgbm as lgb
+          info=[];rows=[];xs=[];win=[];back=[];odds=[];pay=[];cnt=collections.Counter()
+          keys=list(itertools.combinations(range(1,10),2))
+          old=pd.read_csv('input/locked.csv.gz',dtype={'id':str})
+          old=old[old.market=='2shafuku'].set_index('id')
+          for r in kd.iter_races('2023-01-01','2026-10-31'):
+           i=str(r['race_id']);f=r['features'];es=f['entries'];day=f['race']['race_date']
+           order=list(map(int,r['labels']['finish_order']));top=set(order[:2])
+           L={int(e['car_no']):e for e in es};heads=[j for j,e in L.items() if e['line_position']==1 and e['line_size']>1]
+           def value(j,k):return float(L[j][k] or 0)
+           def mate(j,pos):return next((a for a,e in L.items() if e['line_id']==L[j]['line_id'] and e['line_position']==pos),0)
+           def B(j):return value(j,'b_count')
+           d=data.get(i,{})
+           obs=[a for a,v in d.items() if v[1]]
+           if i in bad or set(d)!=set(L) or any(d[a][0]!=k+1 for k,a in enumerate(order)):cnt['unmatched']+=1;b=0
+           elif len(obs)!=1:cnt['nonunique']+=1;b=0
+           else:b=obs[0];cnt['matched']+=1
+           if day>='2026' and i in old.index:
+            prev=old.loc[i];t=set(map(int,prev.key.split('-')))
+            def outcome(t):
+             u=len(t&top)
+             return ['両方圏外','片方のみ','的中'][u]
+            a,c=sorted(t,key=lambda j:L[j]['line_position'])
+            suji=mate(a,2)==c and a in heads
+            cnt['old']+=1
+            if prev.p>=1/3:
+             group='3.5+' if prev.odds>=3.5 else '<3.5'
+             note='別線等'
+             if suji:
+              note=('両方' if c in top else '先頭だけ') if a in top else ('番手だけ' if c in top else '両方圏外')
+             rows.append(dict(group=group,suji=int(suji),hit=int(t==top),kind=note,observed=int(b>0),frontB=int(b==a and suji),method=d[order[0]][2] if b else '',outcome=outcome(t),period=day[:7]))
+           if not b:continue
+           x=np.zeros((10,30),'f')
+           for a,e in L.items():
+            j=mate(a,1) or a;c=mate(a,2);rivals=[h for h in heads if h!=j]
+            x[a]=[1]+[value(a,k) for k in 'score b_count s_count nige_count makuri_count sashi_count mark_count win_rate top2_rate age term line_position line_size line_id'.split()]+[a,B(j),value(j,'score'),value(c,'score') if c else 0,max([B(h) for h in rivals]+[0]),sum(B(h)>=B(j) for h in rivals),max([value(h,'score') for h in rivals]+[0]),len(heads),sum(B(h) for h in rivals),sum(value(h,'makuri_count') for h in rivals),value(j,'nige_count'),value(j,'makuri_count'),int(e['style']=='逃'),int(e['style']=='両'),len(es)]
+           xs.append(x);win.append(keys.index(tuple(sorted(top))));back.append(b)
+           odds.append([r['final_odds']['2shafuku'].get('%d-%d'%k,[0])[0] for k in keys])
+           pay.append(r['labels']['payout_yen']['2shafuku']['%d-%d'%tuple(sorted(top))])
+           info.append((day,i,d[order[0]][2],order[0],order[1]))
+          print('RESULT coverage',cnt)
+          o=pd.DataFrame(rows)
+          save('previous',o.groupby(['group','suji','kind','outcome','observed','frontB','method']).size().reset_index(name='n'))
+          print('RESULT previous',o.groupby(['group','kind']).size().to_dict())
+          if not xs:quit()
+          X=np.stack(xs);Y=np.array(win);B=np.array(back);D=np.array([z[0] for z in info]);P=np.asarray(pay);O=np.asarray(odds)
+          print('RESULT years',collections.Counter(t[:4] for t in D))
+          np.savez_compressed('out/matched.npz',X=X,Y=Y,B=B,D=D,P=P,info=np.array(info))
+
+          END
+
+        env:
+          KEIRIN_SEVEN_BET_PRIVATE_KEY_PEM: ${{ secrets.KEIRIN_SEVEN_BET_PRIVATE_KEY_PEM }}
+          OPENBLAS_NUM_THREADS: '1'
+          OMP_NUM_THREADS: '3'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: tactics
+          path: out/
