@@ -1,29 +1,41 @@
-name: Check available tactical fields only
+name: Audit historical finish method and SB columns
 on:
   push:
     branches: [research/monte-pair-replay-20261217]
     paths: [.github/workflows/monte-verify18.yml]
 permissions:
   contents: read
-  actions: read
 jobs:
-  model:
+  data:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
         with:
-          python-version: '3.12'
+          ref: 87447a2f946857e19c47f67b6579461cb4a3eb9c
+          sparse-checkout: |
+            data/rider_condition_2025_202610_full
+            data/2026_h1/s_class_f1_all
+            data/2025/s_class_f1_all_parts
+            data/2026_future_block1/s_class_f1_20260701_20260830
+            data/a_class_12
       - run: |
           python - <<'PY'
-          import keirin_data as kd
-          r=next(kd.iter_races('2026-01-01','2026-01-02'))
-          def schema(a):
-           if isinstance(a,dict):return {k:schema(v) for k,v in a.items() if k!='payout_yen' and not str(k).isdigit()}
-           if isinstance(a,list) and a:return [schema(a[0])]
-           return type(a).__name__
-          print('RESULT',schema(r['features']),schema(r['labels']))
+          from pathlib import Path
+          import zipfile,csv,collections
+          types=collections.Counter();seen=set()
+          for p in Path('data').rglob('*'):
+           if not p.is_file():continue
+           folder=p.parts[1];types[folder,p.suffix]+=1
+           if (folder,p.suffix) in seen:continue
+           if p.suffix=='.zip':
+            with zipfile.ZipFile(p) as z:
+             print('RESULT',str(p),z.namelist()[:6])
+             for k in z.namelist():
+              if 'result' in k and k.endswith('.csv'):print('RESULT',z.open(k).readline()[:500]);break
+           elif p.suffix=='.csv':
+            if 'result' not in p.name:continue
+            print('RESULT',p,p.open().readline()[:500])
+           else: print('RESULT',p)
+           seen.add((folder,p.suffix))
+          print('RESULT',types)
           PY
-        env:
-          KEIRIN_SEVEN_BET_PRIVATE_KEY_PEM: ${{ secrets.KEIRIN_SEVEN_BET_PRIVATE_KEY_PEM }}
