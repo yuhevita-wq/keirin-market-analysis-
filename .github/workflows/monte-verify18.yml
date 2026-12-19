@@ -1,4 +1,4 @@
-name: Historical observation all September races and January to August reference
+name: Train price-aware tactical pair rules without seeing race odds
 on:
   push:
     branches: [research/monte-pair-replay-20261217]
@@ -7,72 +7,205 @@ permissions:
   contents: read
   actions: read
 jobs:
-  data:
+  model:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          name: tactics
-          run-id: 50307404382
-          github-token: ${{ github.token }}
-          path: match
-      - uses: actions/download-artifact@v4
-        with:
-          name: seven-fresh
-          run-id: 50304499874
-          github-token: ${{ github.token }}
-          path: input
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: pip install pandas==2.2.3 numpy==2.3.5
+      - run: pip install lightgbm==4.6.0 numpy==2.3.5 scikit-learn==1.8.0 pandas==2.2.3
       - run: |
-          python - <<'PY'
-          import keirin_data as kd, pandas as pd,numpy as np,os,itertools
+          cat > model.py <<'END'
+          import numpy as np,itertools
+          pairs=list(itertools.combinations(range(1,10),2))
+          A,B=np.array(pairs).T
+          keys=['%d-%d'%ab for ab in pairs]
+          def row(entries):
+           x=np.zeros((10,25),'f')
+           for e in entries:
+            a=int(e['car_no'])
+            x[a]=[1]+[float(e[j] or 0) for j in 'score win_rate top2_rate top3_rate b_count s_count nige_count makuri_count sashi_count mark_count age term line_id line_position line_size first_count second_count third_count outside_count gear'.split()]+[a]+[int(e['style']==v) for v in ['逃','両','追']]
+           return x
+
+          END
+          cat > history.py <<'END'
+          from collections import defaultdict,deque
+          from model import *
+          import datetime
+          class History:
+           def __init__(self):
+            self.d={};self.cover=[0,0,0,0,0,0]
+           def snapshot(self,entries,date):
+            x=row(entries);day=datetime.date.fromisoformat(date).toordinal()
+            H=np.zeros((10,22),'f');pending=[]
+            import unicodedata
+            def identity(e):
+             name=''.join(unicodedata.normalize('NFKC',str(e.get('player_name') or '')).split())
+             return (name,str(e['term'])) if name and e.get('term') else ''
+            ids={int(e['car_no']):identity(e) for e in entries}
+            ids={a:v for a,v in ids.items() if v and list(ids.values()).count(v)==1}
+            self.cover[0]+=len(entries);self.cover[1]+=len(ids)
+            for a,pid in ids.items():
+             l=x[a,13];p=int(x[a,14]);role=0 if x[a,15]==1 else min(3,p)
+             mate=next((j for j in ids if l>0 and x[j,13]==l and x[j,14]==(2 if p==1 else 1)),0) if role else 0
+             # Expected top two share computed exclusively from the current pre-race scores.
+             sc=x[:,1];m=x[:,0]>0;f=np.exp(np.clip((sc-sc[m].max())/6,-12,0))*m;f=f/f.sum()
+             z=f[a]*(1+np.sum(np.delete(f/np.maximum(1-f,1e-6),a)))
+             rival=(x[:,14]==1)&(x[:,15]>1)&(x[:,13]!=l)
+             rivalB=x[:,5][rival].max(initial=0)
+             ownB=x[:,5][(x[:,13]==l)&(x[:,14]==1)].max(initial=0)
+             keys0=[(0,pid),(1,pid,role),(2,pid,role,bool(rivalB>=ownB)),(3,pid,role,ids[mate]) if mate else None]
+             for j,key in enumerate(keys0):
+              if key is None:continue
+              old=self.d.get(key)
+              if old:
+               last,n,h,both,other,res=old
+               assert last<day
+               w=2**(-(day-last)/180);n*=w;shrink=3 if j==3 else 8
+               H[a,j*5:j*5+5]=[np.log1p(n),w*res/(n+shrink),w*h/(n+shrink),w*both/(n+shrink),w*other/(n+shrink)]
+               self.cover[2+j]+=1
+              pending.append((day,key,a,mate,float(z)))
+             H[a,20]=ownB-rivalB;H[a,21]=rival.sum()
+            return np.concatenate([x,H],axis=1),pending
+           def update(self,records,win):
+            for day,key,a,mate,z in records:
+             last,n,h,both,other,res=self.d.get(key,(day,0,0,0,0,0))
+             w=2**(-(day-last)/180);hit=int(a in win);partner=int(mate in win)
+             self.d[key]=(day,w*n+1,w*h+hit,w*both+hit*partner,w*other+(1-hit)*partner,w*res+hit-z)
+
+          END
+          cat > extra.py <<'END'
+          from history import *
+          import unicodedata
+          class Form:
+           def __init__(self):self.riders=defaultdict(lambda:deque(maxlen=12));self.bank=defaultdict(lambda:np.zeros(3))
+           def build(self,es,x,meta,i):
+            d=datetime.date.fromisoformat(meta['race_date']).toordinal()
+            venue=meta['track'];mt=i[:10];rt=str(meta['race_type'])
+            m=x[:,0]>0;l=x[:,13];pos=x[:,14];score=x[:,1];size=x[:,15]
+            lead=(pos==1)&(size>1);front=lead.astype('f')
+            att=(x[:,7]+.5)/(x[:,7]+x[:,8]+1)
+            pace=(x[:,5]+1)*att*front
+            mean=score[m].mean();std=max(score[m].std(),.5)
+            extra=np.zeros((10,31),'f');pending=[]
+            for e in es:
+             a=int(e['car_no']);pid=(''.join(unicodedata.normalize('NFKC',str(e['player_name'])).split()),str(e['term']))
+             h=self.riders[pid];mate=(l==l[a])&m;opp=lead&~mate
+             j=np.argmax(mate&(pos==1));b=np.argmax(mate&(pos==2))
+             bank=self.bank[venue,int(min(pos[a],3)),int(size[a]==1)]
+             rec=[v for v in h if v[1]==mt]
+             recent=list(h)[-5:]
+             assert not h or h[-1][0]<d
+             extra[a]=[min(50,d-h[-1][0]) if h else 50,len(rec),sum(v[2] for v in rec),sum(v[3] for v in rec),sum(v[2] for v in recent),sum(v[3] for v in recent),len(recent),
+              (score[a]-mean)/std,score[a]-score[opp].max(initial=0) if opp.any() else 0,att[a],pace[j],pace[opp].sum(),pace[opp].max(initial=0),sum(pace[opp]>=pace[j]),int(size[a]>1)*(score[j]-score[b]),score[mate].mean()-mean,score[mate].max()-mean,
+              (bank[1]+8)/(bank[0]+30),(bank[2]+5)/(bank[0]+30),int(i[10:12]),int(i[-2:]),std,
+              '決勝' in rt and '準決' not in rt,'準決' in rt,'予選' in rt,'一般' in rt,'特選' in rt,'選抜' in rt,'ガール' in rt,
+              (x[a,9]+.5)/(x[a,9]+x[a,10]+1),x[a,16:20].sum()]
+             pending.append((pid,d,mt,a,mate,bank))
+            return np.column_stack((x,extra)),pending
+           def update(self,pending,win,first):
+            for pid,d,mt,a,mate,bank in pending:
+             self.riders[pid].append((d,mt,int(a in win),int(a==first)))
+             bank+=np.array([1,a in win,a in win and all(mate[k] for k in win)])
+
+          END
+          cat > train.py <<'END'
+          from extra import *
+          import keirin_data as kd,pandas as pd,os,lightgbm as lgb
+          from sklearn.linear_model import LogisticRegression
+          from scipy.special import logit,expit
           os.makedirs('out',exist_ok=True)
-          def save(n,x):pd.DataFrame(x).to_csv('out/'+n+'.csv',index=False,encoding='utf-8-sig')
-          q=pd.read_csv('input/locked.csv.gz',dtype={'id':str,'time':str})
-          q=q[(q.market=='2shafuku')&(q.day<'2026-10-01')].set_index('id')
-          raw=np.load('match/matched.npz')
-          obs={v[1]:(int(b),v[2]) for v,b in zip(raw['info'],raw['B']) if v[0]>='2026-01-01'}
-          rows=[];bands=[]
-          for r in kd.iter_races('2026-01-01','2026-09-30'):
-           i=str(r['race_id']);v=q.loc[i];f=r['features'];e={int(z['car_no']):z for z in f['entries']}
-           def line(j):return e[j]['line_id']
-           def pos(j):return e[j]['line_position']
-           def role(j):return '単騎' if e[j]['line_size']==1 else {1:'先頭',2:'番手'}.get(pos(j),'後位')
-           def cls(a,b):
-            if line(a)==line(b):return '先頭番手' if {pos(a),pos(b)}=={1,2} else '同線後位含む'
-            return '別線'+'・'.join(sorted([role(a),role(b)]))
-           def band(o):return '<3' if o<3 else '3-3.4' if o<3.5 else '3.5-4.9' if o<5 else '5-9.9' if o<10 else '10+'
-           h,k,t=map(int,r['labels']['finish_order'][:3]);w='-'.join(map(str,sorted([h,k])))
-           ys=r['labels']['payout_yen']['2shafuku'];book={key:z[0] for key,z in r['final_odds']['2shafuku'].items()}
-           assert ys[w]>0 and abs(book[w]*100-ys[w])<.01 and book[v.key]==v.odds and ys.get(v.key,0)==v.pay
-           a,b=sorted(map(int,v.key.split('-')),key=pos);real=cls(h,k);pick=cls(a,b);B,method=obs.get(i,(0,''))
-           shapes=['-'.join(str(x) for x in sorted(e,key=pos) if line(x)==j) for j in sorted(set(map(line,e)))]
-           rows.append(dict(day=v.day,time=v.time,id=i,venue=v.track,lines='/'.join(shapes),n=len(e),order=f'{h}-{k}-{t}',actual=real,odds=book[w],rank=1+sum(o<book[w] for o in book.values()),B=B or '',method=method,choice=v.key,kind=pick,p=v.p,price=v.odds,pay=v.pay,hit=int(v.pay>0),frontB=int(B==a) if B and pick=='先頭番手' else None,kept=('両方' if v.pay else '先頭だけ' if a in (h,k) else '番手だけ' if b in (h,k) else '両方圏外') if pick=='先頭番手' else '対象外'))
-           if v.day>='2026-09':
-            for key,o in book.items():
-             s,c=map(int,key.split('-'))
-             bands.append((cls(s,c),band(o),int(key==w),ys.get(key,0)))
-          d=pd.DataFrame(rows).sort_values(['day','time','id'])
-          assert set(d.id)==set(q.index) and not d.id.duplicated().any()
-          x=d[d.day>='2026-09'].copy();assert x.day.nunique()==30
-          save('september',x)
-          z=pd.DataFrame(bands,columns=['kind','band','hit','pay'])
-          save('all_combinations',z.groupby(['kind','band']).agg(n=('hit','size'),hits=('hit','sum'),rate=('hit','mean'),roi=('pay','mean')).reset_index())
-          def stats(v):
-           top=v[(v.p>=1/3)&(v.price>=3.5)]
-           return dict(n=len(v),observed_B=v.B.ne('').sum(),front_pair=(v.actual=='先頭番手').sum(),rear=(v.actual=='同線後位含む').sum(),cross=v.actual.str.startswith('別線').sum(),winner35=(v.odds>=3.5).sum(),winner35cross=((v.odds>=3.5)&v.actual.str.startswith('別線')).sum(),favourite=(v['rank']==1).sum(),picked_front_pair=(v.kind=='先頭番手').sum(),conf=(v.p>=1/3).sum(),eligible=len(top),hit=top.hit.sum(),pred=top.p.mean(),actual=top.hit.mean(),roi=top.pay.mean())
-          save('days',[dict(day=k,**stats(g)) for k,g in x.groupby('day')])
-          save('months',[dict(month=k,**stats(g)) for k,g in d.groupby(d.day.str[:7])])
-          save('structure',x.groupby('actual').agg(n=('id','size'),median=('odds','median'),at35=('odds',lambda y:(y>=3.5).sum())).reset_index())
-          save('B',x.groupby(['frontB','kept']).size().reset_index(name='n'))
-          save('forecast',[dict(group=label,n=len(g),hits=g.hit.sum(),mean_pred=g.p.mean(),rate=g.hit.mean(),roi=g.pay.mean()) for label,g in x[x.p>=1/3].groupby(x.price.map(band))])
-          print('RESULT',stats(x))
-          PY
+          cards=[]
+          for r in kd.iter_races('2021-01-01','2026-08-31'):
+           f=r['features'];d=f['race'];i=str(r['race_id']);day=d['race_date']
+           if day>='2026-09':continue
+           order=list(map(int,r['labels']['finish_order'][:2]))
+           pay=r['labels']['payout_yen']['2shafuku']['%s-%s'%tuple(sorted(order))]
+           book=r['final_odds']['2shafuku']
+           cards.append((day,d['deadline'].zfill(5),i,d,f['entries'],order,pay,[book.get(k,(0,))[0] for k in keys]))
+          cards.sort(key=lambda z:z[:3])
+          hist=History();form=Form();raw=[];Y=[];meta=[];prices=[];paid=[]
+          for day,group in itertools.groupby(cards,key=lambda a:a[0]):
+           updates=[]
+           for _,tm,i,d,es,order,pay,odds in group:
+            x,rec=hist.snapshot(es,day);x,pend=form.build(es,x,d,i)
+            updates.append((rec,set(order),pend,order[0]))
+            if day>='2023-01':
+             raw.append(x);Y.append(pairs.index(tuple(sorted(order))));meta.append([day,tm,i,d['track']]);prices.append(odds);paid.append(pay)
+           for rec,w,pend,first in updates:hist.update(rec,w);form.update(pend,w,first)
+          del cards
+          X=np.stack(raw);del raw
+          Y=np.array(Y);O=np.array(prices);R=np.array(paid);D=np.array([z[0] for z in meta])
+          assert np.allclose(O[np.arange(len(Y)),Y]*100,R)
+          m=X[:,:,0]>0;valid=m[:,A]&m[:,B];assert np.all(valid==(O>0))
+          tr=np.where(D<'2025')[0];ca=np.where((D>='2025')&(D<'2025-07'))[0];te=np.where(D>='2025-07')[0]
+          print('RESULT split',len(tr),len(ca),len(te),flush=True)
+          def design(t):
+           x=X[t];s=x[:,:,1];p=x[:,:,14];l=x[:,:,13];n=x[:,:,15];mask=m[t]
+           same=(l[:,:,None]==l[:,None,:])&mask[:,None,:]
+           head=(p==1)&(n>1);rival=(~same)&head[:,None,:]
+           def strongest(o,c):return np.where(o,x[:,None,:,c],0).max(2)
+           lead=same&(p[:,None,:]==1);second=same&(p[:,None,:]==2)
+           H=strongest(lead,1);V=strongest(second,1);hb=strongest(lead,5)
+           # Ability of the opposite member, own attack profile and other lines' pressure
+           keep=[1,2,3,4,5,6,7,8,9,10,11,12,14,15,16,17,18,19,21,22,23,24,25,26,27,28,29,30,31,32,33,34,36,37,38,41,42,47,51,52,54,55,56,57,58,59,60,64,65,68,69,70,71,72]
+           q=[H,V,H-V,hb,strongest(lead,7),strongest(lead,8),strongest(second,9),strongest(second,10),strongest(rival,5),strongest(rival,1),(rival&(x[:,None,:,5]>=hb[:,:,None])).sum(2),((s[:,None,:]>s[:,:,None])&mask[:,None,:]).sum(2)]
+           z=np.concatenate((x[:,:,keep],np.stack(q,axis=2)),axis=2).astype('f')
+           i,j=np.where(valid[t]);a=A[j];b=B[j];sm=l[i,a]==l[i,b]
+           swap=np.where(sm,p[i,a]>p[i,b],s[i,a]<s[i,b])
+           a,b=np.where(swap,b,a),np.where(swap,a,b)
+           other=mask[i]&(np.arange(10)!=a[:,None])&(np.arange(10)!=b[:,None])
+           third=other&(l[i]!=l[i,a,None])&(l[i]!=l[i,b,None])
+           cols=[sm,s[i,a]-s[i,b],hb[i,a]-hb[i,b],H[i,a]-H[i,b],V[i,a]-V[i,b],head[i].sum(1),mask[i].sum(1),np.where(other,s[i],0).max(1),np.where(third,s[i],0).max(1),np.where(third&head[i],x[i,:,5],0).max(1),np.where(other,x[i,:,3],0).max(1),np.minimum(s[i,a],s[i,b])-np.where(other,s[i],0).max(1)]
+           return np.column_stack((z[i,a],z[i,b],*cols)).astype('f'),i,j
+          parts=[];labels=[];eligible=[];mid=[]
+          for t in np.array_split(tr,45):
+           f,i,j=design(t);parts.append(f);labels.append(Y[t[i]]==j);eligible.append(O[t[i],j]>=3.5);mid.append((O[t[i],j]>=3.5)&(O[t[i],j]<5))
+          F=np.concatenate(parts);del parts
+          hit=np.concatenate(labels);ok=np.concatenate(eligible);zone=np.concatenate(mid)
+          models=[]
+          for k,(name,y,sub) in enumerate([('pair',hit,None),('reach',ok,None),('conditional',hit,ok),('zone',zone,None)]):
+           params=dict(objective='binary',num_leaves=21,learning_rate=.07,min_data_in_leaf=220,feature_fraction=.72,lambda_l2=6,verbosity=-1,seed=901+k,num_threads=3,force_col_wise=True)
+           model=lgb.train(params,lgb.Dataset(F if sub is None else F[sub],label=(y if sub is None else y[sub]).astype(int)),num_boost_round=128)
+           model.save_model('out/'+name+'.txt');models.append(model)
+           print('RESULT fitted',name,flush=True)
+          del F
+          def score(T):
+           prob=np.zeros((4,len(X),36))
+           for t in np.array_split(T,42):
+            f,i,j=design(t)
+            for k,mdl in enumerate(models):prob[k,t[i],j]=mdl.predict(f)
+           return prob
+          pair,reach,cond,zoneP=score(np.r_[ca,te])
+          pair/=np.maximum(1e-12,pair.sum(1,keepdims=True))
+          # odds and results excluded from the following ranking
+          same=X[:,A,13]==X[:,B,13]
+          suj=same&((X[:,A,14]+X[:,B,14])==3)
+          roles=np.where(suj,'先頭番手',np.where(same,'同線後位','別線'))
+          rules={'first':pair,'balanced':cond*np.sqrt(reach),'central':cond*zoneP,'conditional':cond,'cross':np.where(~same,cond*zoneP,0),'front':np.where(suj,cond*zoneP,0)}
+          rows=[];cal=[]
+          for name,score0 in rules.items():
+           pick=score0.argmax(1)
+           def lock(t):
+            t=t[score0[t,pick[t]]>0];return t,pick[t]
+           t,j=lock(ca);take=O[t,j]>=3.5
+           def features(t,j):return logit(np.clip(np.stack([cond[t,j],reach[t,j],pair[t,j],zoneP[t,j]],1),1e-5,1-1e-5))
+           y=Y[t]==j
+           lr=LogisticRegression(C=.2,max_iter=1000).fit(features(t,j)[take],y[take])
+           cal.append([name,len(t),int(take.sum()),int(y[take].sum()),lr.intercept_[0],*lr.coef_[0]])
+           t,j=lock(te)
+           est=lr.predict_proba(features(t,j))[:,1]
+           for a,b,v in zip(t,j,est):
+            rows.append([*meta[a],name,keys[b],roles[a,b],pair[a,b],reach[a,b],zoneP[a,b],cond[a,b],v,O[a,b],int(R[a]) if b==Y[a] else 0,roles[a,Y[a]]])
+          pd.DataFrame(cal,columns='rule n taken hit intercept conditional reach pair zone'.split()).to_csv('out/calibration.csv',index=False)
+          pd.DataFrame(rows,columns='day time id track rule key role p reach zone raw calibrated odds pay actual'.split()).to_csv('out/locked.csv.gz',index=False)
+          print('RESULT rows',len(rows))
+
+          END
+          python -u train.py
+
         env:
           KEIRIN_SEVEN_BET_PRIVATE_KEY_PEM: ${{ secrets.KEIRIN_SEVEN_BET_PRIVATE_KEY_PEM }}
           OPENBLAS_NUM_THREADS: '1'
@@ -80,5 +213,5 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: historical-observation
+          name: pair-target
           path: out/
