@@ -74,17 +74,48 @@ jobs:
              stats.append(dict(rule=name,period=period,condition=condition,before=int(mask.sum()),max_est=g.calibrated.max(),**measure(h)))
              if period=='test' and condition=='price_only':
               for k,v in h.groupby('role'):mix.append(dict(rule=name,role=k,**measure(v)))
-             if condition=='original_probability':continue
              if period=='test' and name=='central':
               for k,v in h.groupby(h.day.str[:7]):tail.append(dict(month=k,condition=condition,**measure(v)))
              for lim in [False,True]:
               r,l=replay(zip(h.day,h.id,h.pay),lim)
               assert r['cost']==sum(e['stake'] for e in l) and r['net']==sum(e['paid']-e['stake'] for e in l)
               mc.append(dict(rule=name,period=period,condition=condition,limit=lim,**r))
-              if period=='test' and name in ['previous','central']:
+              if (period=='test' and name in ['previous','central']) or (name=='balanced' and condition=='original_probability'):
                ledger.extend(dict(rule=name,condition=condition,limit=lim,**e) for e in l)
           save('summary',stats);save('monte',mc);save('ledger',ledger);save('breakdown',mix);save('monthly',tail)
           print('RESULT',d.day.min(),d.day.max(),d.id.nunique(),len(old))
+          g=d[(d.rule=='balanced')&(d.p>=1/3)&(d.odds>=3.5)].copy().sort_values(['day','time','id'])
+          save('candidate',g)
+          save('candidate_months',[dict(month=k,**measure(v)) for k,v in g.groupby(g.day.str[:7])])
+          save('candidate_roles',[dict(role=k,**measure(v)) for k,v in g.groupby('role')])
+          from collections import deque
+          s=deque([1,2,3]);net=0;trace=[];loss=0
+          for idx,w in enumerate(g.itertuples(),1):
+           u=s[0]+s[-1];cost=100*u;paid=u*int(w.pay)
+           net+=paid-cost
+           if w.pay:s.popleft();s.pop();loss=0
+           else:s.append(u);loss+=1
+           if len(s)<=1:s=deque([1,2,3])
+           trace.append(dict(n=idx,id=w.id,day=w.day,time=w.time,key=w.key,odds=w.odds,hit=int(w.pay>0),stake=cost,paid=paid,net=net,losses=loss,remaining=len(s),next_stake=(s[0]+s[-1])*100))
+          assert [(v['stake'],v['net']) for v in trace]==[(v['stake'],v['net']) for v in replay(zip(g.day,g.id,g.pay))[1]]
+          save('candidate_sequence',trace)
+          unc=[]
+          for k,t in [('2025H2',g[g.day<'2026']),('2026',g[g.day>='2026']),('all',g)]:
+           day=t.groupby('day').pay.agg(['sum','size']).values
+           arr=day[np.random.default_rng(2026).integers(len(day),size=(10000,len(day)))].sum(1)
+           lo,hi=np.quantile(arr[:,0]/arr[:,1],[.025,.975])
+           unc.append(dict(period=k,roi_low=lo,roi_high=hi,**measure(t)))
+          save('candidate_intervals',unc)
+          print('RESULT candidate',len(g),int((g.pay>0).sum()),g.pay.mean(),net,len(s))
+          stress=[]
+          for period,t in [('2025H2',g[g.day<'2026']),('2026',g[g.day>='2026']),('all',g)]:
+           data=list(zip(t.day,t.id,t.pay))
+           for lim in [True,False]:
+            v,l=replay(data,lim)
+            eligible_ids={w['id'] for w in l}
+            alternative=[replay(data[:i]+[(day,k,0)]+data[i+1:],lim)[0]['net'] for i,(day,k,y) in enumerate(data) if y and k in eligible_ids]
+            stress.append(dict(period=period,limit=lim,net=v['net'],hits=len(alternative),negative_if_one_changed=sum(x<0 for x in alternative),min_net=min(alternative),max_net=max(alternative)))
+          save('candidate_stress',stress)
           PY
       - uses: actions/upload-artifact@v4
         with:
@@ -248,6 +279,16 @@ jobs:
            def predict(self,cards,path='input',rule='central'):
             X=np.stack([self.build(*r)[0] for r in cards])
             return select(*design(X),len(X),path=path,rule=rule)
+          def candidate(f,i,j,n,path='input'):
+           # Separate unconditional threshold used by the balanced experimental comparison
+           root=Path(path)
+           prob=np.zeros((3,n,len(keys)))
+           for k,m in enumerate(['pair','reach','conditional']):
+            prob[k,i,j]=lgb.Booster(model_file=str(root/(m+'.txt'))).predict(f)
+           pair,reach,cond=prob
+           pair/=np.maximum(1e-12,pair.sum(1,keepdims=True))
+           pick=(cond*np.sqrt(reach)).argmax(1)
+           return [(keys[k],float(pair[r,k])) for r,k in enumerate(pick)]
 
           END
           cat > test.py <<'END'
@@ -257,6 +298,7 @@ jobs:
           for day,g in itertools.groupby(sorted(kd.iter_races('2026-08-01','2026-08-02'),key=lambda r:r['features']['race']['race_date']),key=lambda r:r['features']['race']['race_date']):
            rows=list(g);cards=[(r['features']['race'],str(r['race_id']),r['features']['entries']) for r in rows]
            locked=h.predict(cards);assert len(locked)==len(rows)
+           cand=candidate(*design(np.stack([h.build(*c)[0] for c in cards])),len(cards));assert [a for a,p in cand]==[a for a,p in h.predict(cards,rule="balanced")]
            for key,p in locked:assert 0<=p<=1 and key in keys
            h.finish_day([(h.build(*c)[1],list(map(int,r['labels']['finish_order']))) for c,r in zip(cards,rows)])
            print('RESULT functional test',day,len(locked))
