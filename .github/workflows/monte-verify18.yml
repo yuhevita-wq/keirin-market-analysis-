@@ -1,4 +1,4 @@
-name: Train price-aware tactical pair rules without seeing race odds
+name: Historical pair rule validation and separate sequence ledger
 on:
   push:
     branches: [research/monte-pair-replay-20261217]
@@ -12,10 +12,84 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: seven-fresh
+          run-id: 50304499874
+          github-token: ${{ github.token }}
+          path: original
+      - uses: actions/download-artifact@v4
+        with:
+          name: pair-target
+          run-id: 50426125444
+          github-token: ${{ github.token }}
+          path: input
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: pip install lightgbm==4.6.0 numpy==2.3.5 scikit-learn==1.8.0 pandas==2.2.3
+      - run: pip install lightgbm==4.6.0 numpy==2.3.5 pandas==2.2.3
+      - run: |
+          python - <<'PY'
+          import numpy as np,pandas as pd,os,itertools,math
+          os.makedirs('eval',exist_ok=True)
+          def save(n,data):pd.DataFrame(data).to_csv('eval/'+n+'.csv',index=False,encoding='utf-8-sig')
+          def replay(data,limit=False):
+           seq=[1,2,3];spent=received=peak=draw=stops=0;pause=None;ledger=[]
+           for d,i,y in data:
+            if d==pause:continue
+            before=(len(seq),seq[0],seq[-1]);u=seq[0]+seq[-1];spent+=100*u;received+=int(y)*u
+            if y:seq=seq[1:-1]
+            else:seq.append(u)
+            action='継続'
+            if len(seq)<=1:seq=[1,2,3];action='初期化'
+            elif limit and (seq[0]+seq[-1])*100>2000:
+             pause=d;seq=[1,2,3];action='当日終了';stops+=1
+            peak=max(peak,received-spent);draw=max(draw,peak-received+spent)
+            ledger.append(dict(day=d,id=i,before=before,stake=u*100,paid=int(y)*u,net=received-spent,after=str(seq) if len(seq)<=6 else str((len(seq),seq[0],seq[-1])),action=action))
+           return dict(n=len(ledger),cost=spent,paid=received,net=received-spent,peak_stake=max([0]+[r['stake'] for r in ledger]),max_drawdown=draw,stops=stops,next_stake=100*(seq[0]+seq[-1])),ledger
+          test=lambda ys:replay([(1,i,y) for i,y in enumerate(ys)])
+          v,l=test([0,0,300,300])
+          assert [r['stake'] for r in l]==[400,500,600,600] and v['net']==1500
+          v,l=test([0,0,0,300]*2)
+          assert v['net']==-200 and v['next_stake']==1200 and l[-1]['after']=='[3, 4, 5, 7, 9]'
+          d=pd.read_csv('input/locked.csv.gz',dtype={'id':str,'time':str}).sort_values(['day','time','id'])
+          old=pd.read_csv('original/locked.csv.gz',dtype={'id':str,'time':str})
+          old=old[(old.market=='2shafuku')&(old.day<'2026-09')].copy()
+          old['rule']='previous';old['calibrated']=old.p
+          assert not d.duplicated(['rule','id']).any()
+          assert set(d[(d.rule=='central')&(d.day>='2026')].id)==set(old.id)
+          x=pd.concat([d,old],ignore_index=True).sort_values(['day','time','id'])
+          stats=[];mc=[];ledger=[];mix=[];tail=[]
+          def measure(g):
+           n=len(g);h=int((g.pay>0).sum());z=1.96
+           if not n:return dict(n=0,hits=0)
+           q=h/n;c=q+z*z/(2*n);b=z*math.sqrt(q*(1-q)/n+z*z/(4*n*n))
+           runs=[len(list(v)) for k,v in itertools.groupby(g.pay==0) if k]
+           return dict(n=n,hits=h,days=g.day.nunique(),rate=q,expected=g.calibrated.mean(),lo=(c-b)/(1+z*z/n),hi=(c+b)/(1+z*z/n),flat_roi=g.pay.mean(),flat_net=int(g.pay.sum())-100*n,win_odds=g.pay.sum()/(100*h) if h else None,max_losses=max([0]+runs),losses10=sum(k>=10 for k in runs))
+          for name,t in x.groupby('rule'):
+           for period,g in [('validation',t[t.day<'2026']),('test',t[t.day>='2026']),('all',t)]:
+            if not len(g):continue
+            for condition,mask in [('video',g.calibrated>=1/3),('price_only',g.p>=0),('original_probability',g.p>=1/3)]:
+             h=g[mask&(g.odds>=3.5)]
+             stats.append(dict(rule=name,period=period,condition=condition,before=int(mask.sum()),max_est=g.calibrated.max(),**measure(h)))
+             if period=='test' and condition=='price_only':
+              for k,v in h.groupby('role'):mix.append(dict(rule=name,role=k,**measure(v)))
+             if condition=='original_probability':continue
+             if period=='test' and name=='central':
+              for k,v in h.groupby(h.day.str[:7]):tail.append(dict(month=k,condition=condition,**measure(v)))
+             for lim in [False,True]:
+              r,l=replay(zip(h.day,h.id,h.pay),lim)
+              assert r['cost']==sum(e['stake'] for e in l) and r['net']==sum(e['paid']-e['stake'] for e in l)
+              mc.append(dict(rule=name,period=period,condition=condition,limit=lim,**r))
+              if period=='test' and name in ['previous','central']:
+               ledger.extend(dict(rule=name,condition=condition,limit=lim,**e) for e in l)
+          save('summary',stats);save('monte',mc);save('ledger',ledger);save('breakdown',mix);save('monthly',tail)
+          print('RESULT',d.day.min(),d.day.max(),d.id.nunique(),len(old))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pair-ledger
+          path: eval/
       - run: |
           cat > model.py <<'END'
           import numpy as np,itertools
@@ -111,38 +185,33 @@ jobs:
              bank+=np.array([1,a in win,a in win and all(mate[k] for k in win)])
 
           END
-          cat > train.py <<'END'
-          from extra import *
-          import keirin_data as kd,pandas as pd,os,lightgbm as lgb
-          from sklearn.linear_model import LogisticRegression
-          from scipy.special import logit,expit
-          os.makedirs('out',exist_ok=True)
-          cards=[]
-          for r in kd.iter_races('2021-01-01','2026-08-31'):
-           f=r['features'];d=f['race'];i=str(r['race_id']);day=d['race_date']
-           if day>='2026-09':continue
-           order=list(map(int,r['labels']['finish_order'][:2]))
-           pay=r['labels']['payout_yen']['2shafuku']['%s-%s'%tuple(sorted(order))]
-           book=r['final_odds']['2shafuku']
-           cards.append((day,d['deadline'].zfill(5),i,d,f['entries'],order,pay,[book.get(k,(0,))[0] for k in keys]))
-          cards.sort(key=lambda z:z[:3])
-          hist=History();form=Form();raw=[];Y=[];meta=[];prices=[];paid=[]
-          for day,group in itertools.groupby(cards,key=lambda a:a[0]):
-           updates=[]
-           for _,tm,i,d,es,order,pay,odds in group:
-            x,rec=hist.snapshot(es,day);x,pend=form.build(es,x,d,i)
-            updates.append((rec,set(order),pend,order[0]))
-            if day>='2023-01':
-             raw.append(x);Y.append(pairs.index(tuple(sorted(order))));meta.append([day,tm,i,d['track']]);prices.append(odds);paid.append(pay)
-           for rec,w,pend,first in updates:hist.update(rec,w);form.update(pend,w,first)
-          del cards
-          X=np.stack(raw);del raw
-          Y=np.array(Y);O=np.array(prices);R=np.array(paid);D=np.array([z[0] for z in meta])
-          assert np.allclose(O[np.arange(len(Y)),Y]*100,R)
-          m=X[:,:,0]>0;valid=m[:,A]&m[:,B];assert np.all(valid==(O>0))
-          tr=np.where(D<'2025')[0];ca=np.where((D>='2025')&(D<'2025-07'))[0];te=np.where(D>='2025-07')[0]
-          print('RESULT split',len(tr),len(ca),len(te),flush=True)
-          def design(t):
+          cat > predict.py <<'END'
+          """One locked pick per race. Use a historical feature tensor prepared by train.py up to design()."""
+          import numpy as np,pandas as pd,lightgbm as lgb
+          from scipy.special import expit,logit
+          from pathlib import Path
+          from model import keys
+          def select(f,i,j,n,path='input',rule='central'):
+           root=Path(path)
+           models=[lgb.Booster(model_file=str(root/(m+'.txt'))) for m in ['pair','reach','conditional','zone']]
+           prob=np.zeros((4,n,len(keys)))
+           for k,model in enumerate(models):prob[k,i,j]=model.predict(f)
+           pair,reach,cond,zone=prob
+           pair/=np.maximum(1e-12,pair.sum(1,keepdims=True))
+           measures={'central':cond*zone,'balanced':cond*np.sqrt(reach),'conditional':cond,'first':pair}
+           pick=measures[rule].argmax(1)
+           ix=np.arange(n),pick
+           c=pd.read_csv(root/'calibration.csv').set_index('rule').loc[rule]
+           q=logit(np.clip(np.stack([m[ix] for m in [cond,reach,pair,zone]],axis=1),1e-5,1-1e-5))
+           p=expit(c.intercept+q@c[['conditional','reach','pair','zone']].to_numpy(float))
+           return [(keys[k],float(v)) for k,v in zip(pick,p)]
+          def eligible(locked,price):
+           key,p=locked
+           return bool(p>=1/3 and price.get(key) is not None and price[key]>=3.5)
+
+          from extra import History,Form,A,B
+          def design(X):
+           t=np.arange(len(X));m=X[:,:,0]>0;valid=m[:,A]&m[:,B]
            x=X[t];s=x[:,:,1];p=x[:,:,14];l=x[:,:,13];n=x[:,:,15];mask=m[t]
            same=(l[:,:,None]==l[:,None,:])&mask[:,None,:]
            head=(p==1)&(n>1);rival=(~same)&head[:,None,:]
@@ -160,58 +229,45 @@ jobs:
            third=other&(l[i]!=l[i,a,None])&(l[i]!=l[i,b,None])
            cols=[sm,s[i,a]-s[i,b],hb[i,a]-hb[i,b],H[i,a]-H[i,b],V[i,a]-V[i,b],head[i].sum(1),mask[i].sum(1),np.where(other,s[i],0).max(1),np.where(third,s[i],0).max(1),np.where(third&head[i],x[i,:,5],0).max(1),np.where(other,x[i,:,3],0).max(1),np.minimum(s[i,a],s[i,b])-np.where(other,s[i],0).max(1)]
            return np.column_stack((z[i,a],z[i,b],*cols)).astype('f'),i,j
-          parts=[];labels=[];eligible=[];mid=[]
-          for t in np.array_split(tr,45):
-           f,i,j=design(t);parts.append(f);labels.append(Y[t[i]]==j);eligible.append(O[t[i],j]>=3.5);mid.append((O[t[i],j]>=3.5)&(O[t[i],j]<5))
-          F=np.concatenate(parts);del parts
-          hit=np.concatenate(labels);ok=np.concatenate(eligible);zone=np.concatenate(mid)
-          models=[]
-          for k,(name,y,sub) in enumerate([('pair',hit,None),('reach',ok,None),('conditional',hit,ok),('zone',zone,None)]):
-           params=dict(objective='binary',num_leaves=21,learning_rate=.07,min_data_in_leaf=220,feature_fraction=.72,lambda_l2=6,verbosity=-1,seed=901+k,num_threads=3,force_col_wise=True)
-           model=lgb.train(params,lgb.Dataset(F if sub is None else F[sub],label=(y if sub is None else y[sub]).astype(int)),num_boost_round=128)
-           model.save_model('out/'+name+'.txt');models.append(model)
-           print('RESULT fitted',name,flush=True)
-          del F
-          def score(T):
-           prob=np.zeros((4,len(X),36))
-           for t in np.array_split(T,42):
-            f,i,j=design(t)
-            for k,mdl in enumerate(models):prob[k,t[i],j]=mdl.predict(f)
-           return prob
-          pair,reach,cond,zoneP=score(np.r_[ca,te])
-          pair/=np.maximum(1e-12,pair.sum(1,keepdims=True))
-          # odds and results excluded from the following ranking
-          same=X[:,A,13]==X[:,B,13]
-          suj=same&((X[:,A,14]+X[:,B,14])==3)
-          roles=np.where(suj,'先頭番手',np.where(same,'同線後位','別線'))
-          rules={'first':pair,'balanced':cond*np.sqrt(reach),'central':cond*zoneP,'conditional':cond,'cross':np.where(~same,cond*zoneP,0),'front':np.where(suj,cond*zoneP,0)}
-          rows=[];cal=[]
-          for name,score0 in rules.items():
-           pick=score0.argmax(1)
-           def lock(t):
-            t=t[score0[t,pick[t]]>0];return t,pick[t]
-           t,j=lock(ca);take=O[t,j]>=3.5
-           def features(t,j):return logit(np.clip(np.stack([cond[t,j],reach[t,j],pair[t,j],zoneP[t,j]],1),1e-5,1-1e-5))
-           y=Y[t]==j
-           lr=LogisticRegression(C=.2,max_iter=1000).fit(features(t,j)[take],y[take])
-           cal.append([name,len(t),int(take.sum()),int(y[take].sum()),lr.intercept_[0],*lr.coef_[0]])
-           t,j=lock(te)
-           est=lr.predict_proba(features(t,j))[:,1]
-           for a,b,v in zip(t,j,est):
-            rows.append([*meta[a],name,keys[b],roles[a,b],pair[a,b],reach[a,b],zoneP[a,b],cond[a,b],v,O[a,b],int(R[a]) if b==Y[a] else 0,roles[a,Y[a]]])
-          pd.DataFrame(cal,columns='rule n taken hit intercept conditional reach pair zone'.split()).to_csv('out/calibration.csv',index=False)
-          pd.DataFrame(rows,columns='day time id track rule key role p reach zone raw calibrated odds pay actual'.split()).to_csv('out/locked.csv.gz',index=False)
-          print('RESULT rows',len(rows))
+          class Tracker:
+           def __init__(self):
+            self.h=History();self.form=Form();self.last=''
+           def build(self,d,i,entries):
+            day=d['race_date']
+            if self.last>=day:raise ValueError('history must stop before race date')
+            x,rec=self.h.snapshot(entries,day)
+            x,pend=self.form.build(entries,x,d,i)
+            return x,(day,rec,pend)
+           def finish_day(self,records):
+            if not records:return
+            day=records[0][0][0]
+            assert self.last<day and all(r[0][0]==day for r in records)
+            for (_,rec,pend),order in records:
+             self.h.update(rec,set(order[:2]));self.form.update(pend,set(order[:2]),order[0])
+            self.last=day
+           def predict(self,cards,path='input',rule='central'):
+            X=np.stack([self.build(*r)[0] for r in cards])
+            return select(*design(X),len(X),path=path,rule=rule)
 
           END
-          python -u train.py
+          cat > test.py <<'END'
+          from predict import *
+          import keirin_data as kd,itertools
+          h=Tracker()
+          for day,g in itertools.groupby(sorted(kd.iter_races('2026-08-01','2026-08-02'),key=lambda r:r['features']['race']['race_date']),key=lambda r:r['features']['race']['race_date']):
+           rows=list(g);cards=[(r['features']['race'],str(r['race_id']),r['features']['entries']) for r in rows]
+           locked=h.predict(cards);assert len(locked)==len(rows)
+           for key,p in locked:assert 0<=p<=1 and key in keys
+           h.finish_day([(h.build(*c)[1],list(map(int,r['labels']['finish_order']))) for c,r in zip(cards,rows)])
+           print('RESULT functional test',day,len(locked))
+          assert eligible(('1-2',1/3),{'1-2':3.5})
+          assert not eligible(('1-2',.4),{'1-2':3.4,'1-3':6})
+          assert not eligible(('1-2',.3),{'1-2':5})
+
+          END
+          python test.py
 
         env:
           KEIRIN_SEVEN_BET_PRIVATE_KEY_PEM: ${{ secrets.KEIRIN_SEVEN_BET_PRIVATE_KEY_PEM }}
           OPENBLAS_NUM_THREADS: '1'
           OMP_NUM_THREADS: '3'
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: pair-target
-          path: out/
