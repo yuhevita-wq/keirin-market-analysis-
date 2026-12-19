@@ -1,40 +1,84 @@
-name: Observe all listed races before close
+name: Historical observation all September races and January to August reference
 on:
   push:
     branches: [research/monte-pair-replay-20261217]
     paths: [.github/workflows/monte-verify18.yml]
-permissions: {}
+permissions:
+  contents: read
+  actions: read
 jobs:
-  check:
+  data:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: tactics
+          run-id: 50307404382
+          github-token: ${{ github.token }}
+          path: match
+      - uses: actions/download-artifact@v4
+        with:
+          name: seven-fresh
+          run-id: 50304499874
+          github-token: ${{ github.token }}
+          path: input
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install pandas==2.2.3 numpy==2.3.5
       - run: |
           python - <<'PY'
-          import json,datetime as dt,urllib.parse,urllib.request,os,time,concurrent.futures,pathlib,collections
-          tz=dt.timezone(dt.timedelta(hours=9))
-          now=lambda:dt.datetime.now(tz)
-          def get(d,**kw):
-           url='https://haruq-monte-lab.vercel.app/api/day?'+urllib.parse.urlencode(dict(d=str(d),fresh=1,**kw))
-           return json.load(urllib.request.urlopen(url,timeout=35))
-          def snap(d,r):
-           try:
-            x=get(d,**r);t=now()
-            if not x.get('key'):return dict(**r,status=x.get('error') or ('closed' if x.get('closed') else 'missing'))
-            stamp=dt.datetime.fromisoformat(x['stamp']);end=dt.datetime.fromisoformat(str(d)+'T'+x['deadline']).replace(tzinfo=tz)
-            if not (stamp.date()==d and stamp<end and t<end):return dict(**r,status='late')
-            return dict(**r,status='ok',received=t.isoformat(),minutes=round((end-stamp).total_seconds()/60,2),**{k:x.get(k) for k in ['key','score','odds','lines','version','venue','entries','stamp','deadline','through','synced']})
-           except Exception as e:return dict(**r,status=type(e).__name__)
-          def main():
-           d=now().date();x=get(d);rs=x['races']
-           assert len(rs)==len(set(r['id'] for r in rs))>0
-           with concurrent.futures.ThreadPoolExecutor(3) as pool:out=list(pool.map(lambda r:snap(d,r),rs))
-           print('RESULT',str(d),len(rs),collections.Counter(v['status'] for v in out),sum(bool(v.get('odds')) for v in out))
-           pathlib.Path('observations').mkdir(exist_ok=True)
-           pathlib.Path('observations/'+str(d)+'-'+now().strftime('%H%M%S')+'.json').write_text(json.dumps(dict(day=str(d),form=x.get('form'),rows=out),ensure_ascii=False))
-          if __name__=='__main__':main()
+          import keirin_data as kd, pandas as pd,numpy as np,os,itertools
+          os.makedirs('out',exist_ok=True)
+          def save(n,x):pd.DataFrame(x).to_csv('out/'+n+'.csv',index=False,encoding='utf-8-sig')
+          q=pd.read_csv('input/locked.csv.gz',dtype={'id':str,'time':str})
+          q=q[(q.market=='2shafuku')&(q.day<'2026-10-01')].set_index('id')
+          raw=np.load('match/matched.npz')
+          obs={v[1]:(int(b),v[2]) for v,b in zip(raw['info'],raw['B']) if v[0]>='2026-01-01'}
+          rows=[];bands=[]
+          for r in kd.iter_races('2026-01-01','2026-09-30'):
+           i=str(r['race_id']);v=q.loc[i];f=r['features'];e={int(z['car_no']):z for z in f['entries']}
+           def line(j):return e[j]['line_id']
+           def pos(j):return e[j]['line_position']
+           def role(j):return '単騎' if e[j]['line_size']==1 else {1:'先頭',2:'番手'}.get(pos(j),'後位')
+           def cls(a,b):
+            if line(a)==line(b):return '先頭番手' if {pos(a),pos(b)}=={1,2} else '同線後位含む'
+            return '別線'+'・'.join(sorted([role(a),role(b)]))
+           def band(o):return '<3' if o<3 else '3-3.4' if o<3.5 else '3.5-4.9' if o<5 else '5-9.9' if o<10 else '10+'
+           h,k,t=map(int,r['labels']['finish_order'][:3]);w='-'.join(map(str,sorted([h,k])))
+           ys=r['labels']['payout_yen']['2shafuku'];book={key:z[0] for key,z in r['final_odds']['2shafuku'].items()}
+           assert ys[w]>0 and abs(book[w]*100-ys[w])<.01 and book[v.key]==v.odds and ys.get(v.key,0)==v.pay
+           a,b=sorted(map(int,v.key.split('-')),key=pos);real=cls(h,k);pick=cls(a,b);B,method=obs.get(i,(0,''))
+           shapes=['-'.join(str(x) for x in sorted(e,key=pos) if line(x)==j) for j in sorted(set(map(line,e)))]
+           rows.append(dict(day=v.day,time=v.time,id=i,venue=v.track,lines='/'.join(shapes),n=len(e),order=f'{h}-{k}-{t}',actual=real,odds=book[w],rank=1+sum(o<book[w] for o in book.values()),B=B or '',method=method,choice=v.key,kind=pick,p=v.p,price=v.odds,pay=v.pay,hit=int(v.pay>0),frontB=int(B==a) if B and pick=='先頭番手' else None,kept=('両方' if v.pay else '先頭だけ' if a in (h,k) else '番手だけ' if b in (h,k) else '両方圏外') if pick=='先頭番手' else '対象外'))
+           if v.day>='2026-09':
+            for key,o in book.items():
+             s,c=map(int,key.split('-'))
+             bands.append((cls(s,c),band(o),int(key==w),ys.get(key,0)))
+          d=pd.DataFrame(rows).sort_values(['day','time','id'])
+          assert set(d.id)==set(q.index) and not d.id.duplicated().any()
+          x=d[d.day>='2026-09'].copy();assert x.day.nunique()==30
+          save('september',x)
+          z=pd.DataFrame(bands,columns=['kind','band','hit','pay'])
+          save('all_combinations',z.groupby(['kind','band']).agg(n=('hit','size'),hits=('hit','sum'),rate=('hit','mean'),roi=('pay','mean')).reset_index())
+          def stats(v):
+           top=v[(v.p>=1/3)&(v.price>=3.5)]
+           return dict(n=len(v),observed_B=v.B.ne('').sum(),front_pair=(v.actual=='先頭番手').sum(),rear=(v.actual=='同線後位含む').sum(),cross=v.actual.str.startswith('別線').sum(),winner35=(v.odds>=3.5).sum(),winner35cross=((v.odds>=3.5)&v.actual.str.startswith('別線')).sum(),favourite=(v['rank']==1).sum(),picked_front_pair=(v.kind=='先頭番手').sum(),conf=(v.p>=1/3).sum(),eligible=len(top),hit=top.hit.sum(),pred=top.p.mean(),actual=top.hit.mean(),roi=top.pay.mean())
+          save('days',[dict(day=k,**stats(g)) for k,g in x.groupby('day')])
+          save('months',[dict(month=k,**stats(g)) for k,g in d.groupby(d.day.str[:7])])
+          save('structure',x.groupby('actual').agg(n=('id','size'),median=('odds','median'),at35=('odds',lambda y:(y>=3.5).sum())).reset_index())
+          save('B',x.groupby(['frontB','kept']).size().reset_index(name='n'))
+          save('forecast',[dict(group=label,n=len(g),hits=g.hit.sum(),mean_pred=g.p.mean(),rate=g.hit.mean(),roi=g.pay.mean()) for label,g in x[x.p>=1/3].groupby(x.price.map(band))])
+          print('RESULT',stats(x))
           PY
+        env:
+          KEIRIN_SEVEN_BET_PRIVATE_KEY_PEM: ${{ secrets.KEIRIN_SEVEN_BET_PRIVATE_KEY_PEM }}
+          OPENBLAS_NUM_THREADS: '1'
+          OMP_NUM_THREADS: '3'
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
-          name: observed
-          path: observations/
-          retention-days: 60
+          name: historical-observation
+          path: out/
