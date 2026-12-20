@@ -1,4 +1,4 @@
-name: Historical pair rule validation and separate sequence ledger
+name: Historical bankroll and sequence cashflow audit
 on:
   push:
     branches: [research/monte-pair-replay-20261217]
@@ -11,305 +11,73 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: seven-fresh
-          run-id: 50304499874
+          name: pair-ledger
+          run-id: 50426749086
           github-token: ${{ github.token }}
-          path: original
-      - uses: actions/download-artifact@v4
-        with:
-          name: pair-target
-          run-id: 50426125444
-          github-token: ${{ github.token }}
-          path: input
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - run: pip install lightgbm==4.6.0 numpy==2.3.5 pandas==2.2.3
+          path: in
       - run: |
           python - <<'PY'
-          import numpy as np,pandas as pd,os,itertools,math
-          os.makedirs('eval',exist_ok=True)
-          def save(n,data):pd.DataFrame(data).to_csv('eval/'+n+'.csv',index=False,encoding='utf-8-sig')
-          def replay(data,limit=False):
-           seq=[1,2,3];spent=received=peak=draw=stops=0;pause=None;ledger=[]
-           for d,i,y in data:
+          import csv,itertools,random,os,math,datetime,collections
+          os.makedirs('out',exist_ok=True)
+          def save(name,rows):
+           with open('out/'+name+'.csv','w',encoding='utf-8-sig',newline='') as f:
+            w=csv.DictWriter(f,fieldnames=list(rows[0]));w.writeheader();w.writerows(rows)
+          with open('in/candidate.csv',encoding='utf-8-sig') as f:r=list(csv.DictReader(f))
+          assert len(r)==len({a['id'] for a in r})==160 and sum(int(a['pay'])>0 for a in r)==42
+          assert r==sorted(r,key=lambda a:(a['day'],a['time'],a['id']))
+          data=[(a['day'],int(a['pay']),a['id']) for a in r]
+          def play(data,cap,detail=None):
+           s=collections.deque([1,2,3]);net=peak=draw=cashdraw=need=stake=stops=count=hits=cost=0;pause=None;at=''
+           for d,y,i in data:
             if d==pause:continue
-            before=(len(seq),seq[0],seq[-1]);u=seq[0]+seq[-1];spent+=100*u;received+=int(y)*u
-            if y:seq=seq[1:-1]
-            else:seq.append(u)
-            action='継続'
-            if len(seq)<=1:seq=[1,2,3];action='初期化'
-            elif limit and (seq[0]+seq[-1])*100>2000:
-             pause=d;seq=[1,2,3];action='当日終了';stops+=1
-            peak=max(peak,received-spent);draw=max(draw,peak-received+spent)
-            ledger.append(dict(day=d,id=i,before=before,stake=u*100,paid=int(y)*u,net=received-spent,after=str(seq) if len(seq)<=6 else str((len(seq),seq[0],seq[-1])),action=action))
-           return dict(n=len(ledger),cost=spent,paid=received,net=received-spent,peak_stake=max([0]+[r['stake'] for r in ledger]),max_drawdown=draw,stops=stops,next_stake=100*(seq[0]+seq[-1])),ledger
-          test=lambda ys:replay([(1,i,y) for i,y in enumerate(ys)])
-          v,l=test([0,0,300,300])
-          assert [r['stake'] for r in l]==[400,500,600,600] and v['net']==1500
-          v,l=test([0,0,0,300]*2)
-          assert v['net']==-200 and v['next_stake']==1200 and l[-1]['after']=='[3, 4, 5, 7, 9]'
-          d=pd.read_csv('input/locked.csv.gz',dtype={'id':str,'time':str}).sort_values(['day','time','id'])
-          old=pd.read_csv('original/locked.csv.gz',dtype={'id':str,'time':str})
-          old=old[(old.market=='2shafuku')&(old.day<'2026-09')].copy()
-          old['rule']='previous';old['calibrated']=old.p
-          assert not d.duplicated(['rule','id']).any()
-          assert set(d[(d.rule=='central')&(d.day>='2026')].id)==set(old.id)
-          x=pd.concat([d,old],ignore_index=True).sort_values(['day','time','id'])
-          stats=[];mc=[];ledger=[];mix=[];tail=[]
-          def measure(g):
-           n=len(g);h=int((g.pay>0).sum());z=1.96
-           if not n:return dict(n=0,hits=0)
-           q=h/n;c=q+z*z/(2*n);b=z*math.sqrt(q*(1-q)/n+z*z/(4*n*n))
-           runs=[len(list(v)) for k,v in itertools.groupby(g.pay==0) if k]
-           return dict(n=n,hits=h,days=g.day.nunique(),rate=q,expected=g.calibrated.mean(),lo=(c-b)/(1+z*z/n),hi=(c+b)/(1+z*z/n),flat_roi=g.pay.mean(),flat_net=int(g.pay.sum())-100*n,win_odds=g.pay.sum()/(100*h) if h else None,max_losses=max([0]+runs),losses10=sum(k>=10 for k in runs))
-          for name,t in x.groupby('rule'):
-           for period,g in [('validation',t[t.day<'2026']),('test',t[t.day>='2026']),('all',t)]:
-            if not len(g):continue
-            for condition,mask in [('video',g.calibrated>=1/3),('price_only',g.p>=0),('original_probability',g.p>=1/3)]:
-             h=g[mask&(g.odds>=3.5)]
-             stats.append(dict(rule=name,period=period,condition=condition,before=int(mask.sum()),max_est=g.calibrated.max(),**measure(h)))
-             if period=='test' and condition=='price_only':
-              for k,v in h.groupby('role'):mix.append(dict(rule=name,role=k,**measure(v)))
-             if period=='test' and name=='central':
-              for k,v in h.groupby(h.day.str[:7]):tail.append(dict(month=k,condition=condition,**measure(v)))
-             for lim in [False,True]:
-              r,l=replay(zip(h.day,h.id,h.pay),lim)
-              assert r['cost']==sum(e['stake'] for e in l) and r['net']==sum(e['paid']-e['stake'] for e in l)
-              mc.append(dict(rule=name,period=period,condition=condition,limit=lim,**r))
-              if (period=='test' and name in ['previous','central']) or (name=='balanced' and condition=='original_probability'):
-               ledger.extend(dict(rule=name,condition=condition,limit=lim,**e) for e in l)
-          save('summary',stats);save('monte',mc);save('ledger',ledger);save('breakdown',mix);save('monthly',tail)
-          print('RESULT',d.day.min(),d.day.max(),d.id.nunique(),len(old))
-          g=d[(d.rule=='balanced')&(d.p>=1/3)&(d.odds>=3.5)].copy().sort_values(['day','time','id'])
-          save('candidate',g)
-          save('candidate_months',[dict(month=k,**measure(v)) for k,v in g.groupby(g.day.str[:7])])
-          save('candidate_roles',[dict(role=k,**measure(v)) for k,v in g.groupby('role')])
-          from collections import deque
-          s=deque([1,2,3]);net=0;trace=[];loss=0
-          for idx,w in enumerate(g.itertuples(),1):
-           u=s[0]+s[-1];cost=100*u;paid=u*int(w.pay)
-           net+=paid-cost
-           if w.pay:s.popleft();s.pop();loss=0
-           else:s.append(u);loss+=1
-           if len(s)<=1:s=deque([1,2,3])
-           trace.append(dict(n=idx,id=w.id,day=w.day,time=w.time,key=w.key,odds=w.odds,hit=int(w.pay>0),stake=cost,paid=paid,net=net,losses=loss,remaining=len(s),next_stake=(s[0]+s[-1])*100))
-          assert [(v['stake'],v['net']) for v in trace]==[(v['stake'],v['net']) for v in replay(zip(g.day,g.id,g.pay))[1]]
-          save('candidate_sequence',trace)
-          unc=[]
-          for k,t in [('2025H2',g[g.day<'2026']),('2026',g[g.day>='2026']),('all',g)]:
-           day=t.groupby('day').pay.agg(['sum','size']).values
-           arr=day[np.random.default_rng(2026).integers(len(day),size=(10000,len(day)))].sum(1)
-           lo,hi=np.quantile(arr[:,0]/arr[:,1],[.025,.975])
-           unc.append(dict(period=k,roi_low=lo,roi_high=hi,**measure(t)))
-          save('candidate_intervals',unc)
-          print('RESULT candidate',len(g),int((g.pay>0).sum()),g.pay.mean(),net,len(s))
-          stress=[]
-          for period,t in [('2025H2',g[g.day<'2026']),('2026',g[g.day>='2026']),('all',g)]:
-           data=list(zip(t.day,t.id,t.pay))
-           for lim in [True,False]:
-            v,l=replay(data,lim)
-            eligible_ids={w['id'] for w in l}
-            alternative=[replay(data[:i]+[(day,k,0)]+data[i+1:],lim)[0]['net'] for i,(day,k,y) in enumerate(data) if y and k in eligible_ids]
-            stress.append(dict(period=period,limit=lim,net=v['net'],hits=len(alternative),negative_if_one_changed=sum(x<0 for x in alternative),min_net=min(alternative),max_net=max(alternative)))
-          save('candidate_stress',stress)
+            u=s[0]+s[-1];v=u*100;before=net;net-=v;cost+=v
+            if -net>need:need=-net;at=i
+            if peak-net>cashdraw:cashdraw=peak-net
+            if v>stake:stake=v
+            net+=u*y;count+=1
+            if y:s.popleft();s.pop();hits+=1
+            else:s.append(u)
+            if net>peak:peak=net
+            if peak-net>draw:draw=peak-net
+            if len(s)<=1:s=collections.deque([1,2,3])
+            nextv=(s[0]+s[-1])*100
+            if cap and nextv>cap:
+             pause=d;s=collections.deque([1,2,3]);stops+=1
+            if detail is not None:detail.append(dict(cap=cap,day=d,id=i,bet=count,net_before=before,stake=v,low=before-v,payout=u*y,net=net,min_initial=need,next_raw=nextv,stop=int(d==pause)))
+           return dict(cap=cap,n=count,hits=hits,paid_in=cost,net=net,max_stake=stake,stops=stops,min_initial=need,critical_race=at,drawdown=draw,cash_drawdown=cashdraw,next_bet=(s[0]+s[-1])*100)
+          caps=[1500,2000,2500,3000,4000,5000,7500,10000,20000,50000,100000,0]
+          log=[];actual=[play(data,c,log) for c in caps];save('replay',actual);save('ledger',log)
+          for v in actual:
+           l=[a for a in log if a['cap']==v['cap']]
+           assert min(v['min_initial']+a['low'] for a in l)==0
+           assert not v['cap'] or v['max_stake']<=v['cap']
+          assert actual[1]['net']==21490 and actual[1]['stops']==10 and actual[-1]['net']==-248069990
+          allstarts=[]
+          for j in range(len(data)):
+           for c in caps:allstarts.append(dict(start=data[j][2],**play(data[j:],c)))
+          save('starts',allstarts)
+          days=[list(g) for _,g in itertools.groupby(data,key=lambda z:z[0])]
+          rng=random.Random(20261220);N=10000
+          sc=[2000,3000,5000,10000,0]
+          stats=[]
+          for block in [5,1]:
+           sims={c:[] for c in sc};profits={c:0 for c in sc}
+           for _ in range(N):
+            series=[]
+            for k in range(0,len(days),block):
+             j=rng.randrange(len(days))
+             for h in range(min(block,len(days)-k)):
+              series.extend((k+h,y,i) for _,y,i in days[(j+h)%len(days)])
+            for c in sc:
+             v=play(series,c);sims[c].append(v['min_initial']);profits[c]+=int(v['net']>0)
+           for c in sc:
+            a=sorted(sims[c]);stats.append(dict(cap=c,block=block,active_days=len(days),samples=N,positive=profits[c]/N,**{'p'+str(p):a[math.ceil(N*p/100)-1] for p in [50,90,95,99]},**{'short_'+str(b):sum(v>b for v in a)/N for b in [10000,20000,30000,50000,100000]}))
+          save('sensitivity',stats)
+          print('RESULT',len(data),len(days),actual[1],actual[-1])
           PY
       - uses: actions/upload-artifact@v4
         with:
-          name: pair-ledger
-          path: eval/
-      - run: |
-          cat > model.py <<'END'
-          import numpy as np,itertools
-          pairs=list(itertools.combinations(range(1,10),2))
-          A,B=np.array(pairs).T
-          keys=['%d-%d'%ab for ab in pairs]
-          def row(entries):
-           x=np.zeros((10,25),'f')
-           for e in entries:
-            a=int(e['car_no'])
-            x[a]=[1]+[float(e[j] or 0) for j in 'score win_rate top2_rate top3_rate b_count s_count nige_count makuri_count sashi_count mark_count age term line_id line_position line_size first_count second_count third_count outside_count gear'.split()]+[a]+[int(e['style']==v) for v in ['逃','両','追']]
-           return x
-
-          END
-          cat > history.py <<'END'
-          from collections import defaultdict,deque
-          from model import *
-          import datetime
-          class History:
-           def __init__(self):
-            self.d={};self.cover=[0,0,0,0,0,0]
-           def snapshot(self,entries,date):
-            x=row(entries);day=datetime.date.fromisoformat(date).toordinal()
-            H=np.zeros((10,22),'f');pending=[]
-            import unicodedata
-            def identity(e):
-             name=''.join(unicodedata.normalize('NFKC',str(e.get('player_name') or '')).split())
-             return (name,str(e['term'])) if name and e.get('term') else ''
-            ids={int(e['car_no']):identity(e) for e in entries}
-            ids={a:v for a,v in ids.items() if v and list(ids.values()).count(v)==1}
-            self.cover[0]+=len(entries);self.cover[1]+=len(ids)
-            for a,pid in ids.items():
-             l=x[a,13];p=int(x[a,14]);role=0 if x[a,15]==1 else min(3,p)
-             mate=next((j for j in ids if l>0 and x[j,13]==l and x[j,14]==(2 if p==1 else 1)),0) if role else 0
-             # Expected top two share computed exclusively from the current pre-race scores.
-             sc=x[:,1];m=x[:,0]>0;f=np.exp(np.clip((sc-sc[m].max())/6,-12,0))*m;f=f/f.sum()
-             z=f[a]*(1+np.sum(np.delete(f/np.maximum(1-f,1e-6),a)))
-             rival=(x[:,14]==1)&(x[:,15]>1)&(x[:,13]!=l)
-             rivalB=x[:,5][rival].max(initial=0)
-             ownB=x[:,5][(x[:,13]==l)&(x[:,14]==1)].max(initial=0)
-             keys0=[(0,pid),(1,pid,role),(2,pid,role,bool(rivalB>=ownB)),(3,pid,role,ids[mate]) if mate else None]
-             for j,key in enumerate(keys0):
-              if key is None:continue
-              old=self.d.get(key)
-              if old:
-               last,n,h,both,other,res=old
-               assert last<day
-               w=2**(-(day-last)/180);n*=w;shrink=3 if j==3 else 8
-               H[a,j*5:j*5+5]=[np.log1p(n),w*res/(n+shrink),w*h/(n+shrink),w*both/(n+shrink),w*other/(n+shrink)]
-               self.cover[2+j]+=1
-              pending.append((day,key,a,mate,float(z)))
-             H[a,20]=ownB-rivalB;H[a,21]=rival.sum()
-            return np.concatenate([x,H],axis=1),pending
-           def update(self,records,win):
-            for day,key,a,mate,z in records:
-             last,n,h,both,other,res=self.d.get(key,(day,0,0,0,0,0))
-             w=2**(-(day-last)/180);hit=int(a in win);partner=int(mate in win)
-             self.d[key]=(day,w*n+1,w*h+hit,w*both+hit*partner,w*other+(1-hit)*partner,w*res+hit-z)
-
-          END
-          cat > extra.py <<'END'
-          from history import *
-          import unicodedata
-          class Form:
-           def __init__(self):self.riders=defaultdict(lambda:deque(maxlen=12));self.bank=defaultdict(lambda:np.zeros(3))
-           def build(self,es,x,meta,i):
-            d=datetime.date.fromisoformat(meta['race_date']).toordinal()
-            venue=meta['track'];mt=i[:10];rt=str(meta['race_type'])
-            m=x[:,0]>0;l=x[:,13];pos=x[:,14];score=x[:,1];size=x[:,15]
-            lead=(pos==1)&(size>1);front=lead.astype('f')
-            att=(x[:,7]+.5)/(x[:,7]+x[:,8]+1)
-            pace=(x[:,5]+1)*att*front
-            mean=score[m].mean();std=max(score[m].std(),.5)
-            extra=np.zeros((10,31),'f');pending=[]
-            for e in es:
-             a=int(e['car_no']);pid=(''.join(unicodedata.normalize('NFKC',str(e['player_name'])).split()),str(e['term']))
-             h=self.riders[pid];mate=(l==l[a])&m;opp=lead&~mate
-             j=np.argmax(mate&(pos==1));b=np.argmax(mate&(pos==2))
-             bank=self.bank[venue,int(min(pos[a],3)),int(size[a]==1)]
-             rec=[v for v in h if v[1]==mt]
-             recent=list(h)[-5:]
-             assert not h or h[-1][0]<d
-             extra[a]=[min(50,d-h[-1][0]) if h else 50,len(rec),sum(v[2] for v in rec),sum(v[3] for v in rec),sum(v[2] for v in recent),sum(v[3] for v in recent),len(recent),
-              (score[a]-mean)/std,score[a]-score[opp].max(initial=0) if opp.any() else 0,att[a],pace[j],pace[opp].sum(),pace[opp].max(initial=0),sum(pace[opp]>=pace[j]),int(size[a]>1)*(score[j]-score[b]),score[mate].mean()-mean,score[mate].max()-mean,
-              (bank[1]+8)/(bank[0]+30),(bank[2]+5)/(bank[0]+30),int(i[10:12]),int(i[-2:]),std,
-              '決勝' in rt and '準決' not in rt,'準決' in rt,'予選' in rt,'一般' in rt,'特選' in rt,'選抜' in rt,'ガール' in rt,
-              (x[a,9]+.5)/(x[a,9]+x[a,10]+1),x[a,16:20].sum()]
-             pending.append((pid,d,mt,a,mate,bank))
-            return np.column_stack((x,extra)),pending
-           def update(self,pending,win,first):
-            for pid,d,mt,a,mate,bank in pending:
-             self.riders[pid].append((d,mt,int(a in win),int(a==first)))
-             bank+=np.array([1,a in win,a in win and all(mate[k] for k in win)])
-
-          END
-          cat > predict.py <<'END'
-          """One locked pick per race. Use a historical feature tensor prepared by train.py up to design()."""
-          import numpy as np,pandas as pd,lightgbm as lgb
-          from scipy.special import expit,logit
-          from pathlib import Path
-          from model import keys
-          def select(f,i,j,n,path='input',rule='central'):
-           root=Path(path)
-           models=[lgb.Booster(model_file=str(root/(m+'.txt'))) for m in ['pair','reach','conditional','zone']]
-           prob=np.zeros((4,n,len(keys)))
-           for k,model in enumerate(models):prob[k,i,j]=model.predict(f)
-           pair,reach,cond,zone=prob
-           pair/=np.maximum(1e-12,pair.sum(1,keepdims=True))
-           measures={'central':cond*zone,'balanced':cond*np.sqrt(reach),'conditional':cond,'first':pair}
-           pick=measures[rule].argmax(1)
-           ix=np.arange(n),pick
-           c=pd.read_csv(root/'calibration.csv').set_index('rule').loc[rule]
-           q=logit(np.clip(np.stack([m[ix] for m in [cond,reach,pair,zone]],axis=1),1e-5,1-1e-5))
-           p=expit(c.intercept+q@c[['conditional','reach','pair','zone']].to_numpy(float))
-           return [(keys[k],float(v)) for k,v in zip(pick,p)]
-          def eligible(locked,price):
-           key,p=locked
-           return bool(p>=1/3 and price.get(key) is not None and price[key]>=3.5)
-
-          from extra import History,Form,A,B
-          def design(X):
-           t=np.arange(len(X));m=X[:,:,0]>0;valid=m[:,A]&m[:,B]
-           x=X[t];s=x[:,:,1];p=x[:,:,14];l=x[:,:,13];n=x[:,:,15];mask=m[t]
-           same=(l[:,:,None]==l[:,None,:])&mask[:,None,:]
-           head=(p==1)&(n>1);rival=(~same)&head[:,None,:]
-           def strongest(o,c):return np.where(o,x[:,None,:,c],0).max(2)
-           lead=same&(p[:,None,:]==1);second=same&(p[:,None,:]==2)
-           H=strongest(lead,1);V=strongest(second,1);hb=strongest(lead,5)
-           # Ability of the opposite member, own attack profile and other lines' pressure
-           keep=[1,2,3,4,5,6,7,8,9,10,11,12,14,15,16,17,18,19,21,22,23,24,25,26,27,28,29,30,31,32,33,34,36,37,38,41,42,47,51,52,54,55,56,57,58,59,60,64,65,68,69,70,71,72]
-           q=[H,V,H-V,hb,strongest(lead,7),strongest(lead,8),strongest(second,9),strongest(second,10),strongest(rival,5),strongest(rival,1),(rival&(x[:,None,:,5]>=hb[:,:,None])).sum(2),((s[:,None,:]>s[:,:,None])&mask[:,None,:]).sum(2)]
-           z=np.concatenate((x[:,:,keep],np.stack(q,axis=2)),axis=2).astype('f')
-           i,j=np.where(valid[t]);a=A[j];b=B[j];sm=l[i,a]==l[i,b]
-           swap=np.where(sm,p[i,a]>p[i,b],s[i,a]<s[i,b])
-           a,b=np.where(swap,b,a),np.where(swap,a,b)
-           other=mask[i]&(np.arange(10)!=a[:,None])&(np.arange(10)!=b[:,None])
-           third=other&(l[i]!=l[i,a,None])&(l[i]!=l[i,b,None])
-           cols=[sm,s[i,a]-s[i,b],hb[i,a]-hb[i,b],H[i,a]-H[i,b],V[i,a]-V[i,b],head[i].sum(1),mask[i].sum(1),np.where(other,s[i],0).max(1),np.where(third,s[i],0).max(1),np.where(third&head[i],x[i,:,5],0).max(1),np.where(other,x[i,:,3],0).max(1),np.minimum(s[i,a],s[i,b])-np.where(other,s[i],0).max(1)]
-           return np.column_stack((z[i,a],z[i,b],*cols)).astype('f'),i,j
-          class Tracker:
-           def __init__(self):
-            self.h=History();self.form=Form();self.last=''
-           def build(self,d,i,entries):
-            day=d['race_date']
-            if self.last>=day:raise ValueError('history must stop before race date')
-            x,rec=self.h.snapshot(entries,day)
-            x,pend=self.form.build(entries,x,d,i)
-            return x,(day,rec,pend)
-           def finish_day(self,records):
-            if not records:return
-            day=records[0][0][0]
-            assert self.last<day and all(r[0][0]==day for r in records)
-            for (_,rec,pend),order in records:
-             self.h.update(rec,set(order[:2]));self.form.update(pend,set(order[:2]),order[0])
-            self.last=day
-           def predict(self,cards,path='input',rule='central'):
-            X=np.stack([self.build(*r)[0] for r in cards])
-            return select(*design(X),len(X),path=path,rule=rule)
-          def candidate(f,i,j,n,path='input'):
-           # Separate unconditional threshold used by the balanced experimental comparison
-           root=Path(path)
-           prob=np.zeros((3,n,len(keys)))
-           for k,m in enumerate(['pair','reach','conditional']):
-            prob[k,i,j]=lgb.Booster(model_file=str(root/(m+'.txt'))).predict(f)
-           pair,reach,cond=prob
-           pair/=np.maximum(1e-12,pair.sum(1,keepdims=True))
-           pick=(cond*np.sqrt(reach)).argmax(1)
-           return [(keys[k],float(pair[r,k])) for r,k in enumerate(pick)]
-
-          END
-          cat > test.py <<'END'
-          from predict import *
-          import keirin_data as kd,itertools
-          h=Tracker()
-          for day,g in itertools.groupby(sorted(kd.iter_races('2026-08-01','2026-08-02'),key=lambda r:r['features']['race']['race_date']),key=lambda r:r['features']['race']['race_date']):
-           rows=list(g);cards=[(r['features']['race'],str(r['race_id']),r['features']['entries']) for r in rows]
-           locked=h.predict(cards);assert len(locked)==len(rows)
-           cand=candidate(*design(np.stack([h.build(*c)[0] for c in cards])),len(cards));assert [a for a,p in cand]==[a for a,p in h.predict(cards,rule="balanced")]
-           for key,p in locked:assert 0<=p<=1 and key in keys
-           h.finish_day([(h.build(*c)[1],list(map(int,r['labels']['finish_order']))) for c,r in zip(cards,rows)])
-           print('RESULT functional test',day,len(locked))
-          assert eligible(('1-2',1/3),{'1-2':3.5})
-          assert not eligible(('1-2',.4),{'1-2':3.4,'1-3':6})
-          assert not eligible(('1-2',.3),{'1-2':5})
-
-          END
-          python test.py
-
-        env:
-          KEIRIN_SEVEN_BET_PRIVATE_KEY_PEM: ${{ secrets.KEIRIN_SEVEN_BET_PRIVATE_KEY_PEM }}
-          OPENBLAS_NUM_THREADS: '1'
-          OMP_NUM_THREADS: '3'
+          name: cash-audit
+          path: out/
