@@ -1,0 +1,208 @@
+name: Extend rider history 2021-2026 (archive-first)
+on:
+  push:
+    branches: ['data/rider-history-2021-2026']
+    paths:
+      - '.github/workflows/rider-history-extended.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: extended-rider-history
+  cancel-in-progress: false
+env:
+  TARGET: data/rider-history-2021-2026
+  OUTPUT: data/rider_history_extended
+jobs:
+  index_and_pilot:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          filter: blob:none
+          sparse-checkout: |
+            src
+            research/rider_history_extended
+            research/rider_condition_2025_2026h1
+            data/2021
+            data/2022
+            data/2023
+            data/2024
+            data/2025
+            data/2026
+            data/2026_h1
+            data/2026_future_block1
+            data/a_class_12
+            data/a3_challenge
+            data/grade_races
+            data/rider_condition_2026_backfill
+            data/rider_condition_gap_2026
+            data/rider_history_extended
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -e '.[scrape]'
+      - name: Validate collector syntax and original parser tests
+        run: |
+          python -m py_compile research/rider_history_extended/collect.py
+          python - <<'PY'
+          import sys
+          sys.path.insert(0,'research/rider_history_extended')
+          from collect import rid_day, is_men
+          from datetime import date
+          assert rid_day('3420210101030001') == date(2021,1,3)
+          assert is_men({'class':'Ｓ級Ｓ班'})
+          assert is_men({'class':'A級3班'})
+          assert not is_men({'class':'L級1班'})
+          print('basic invariants passed')
+          PY
+      - name: Audit canonical stored records first
+        run: python -u research/rider_history_extended/collect.py index
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rider-archive-index
+          path: |
+            data/rider_history_extended/archive_index.json.gz
+            data/rider_history_extended/archive_audit.json
+          if-no-files-found: error
+      - name: Persist index (before any network collection)
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -f "$OUTPUT/archive_index.json.gz" "$OUTPUT/archive_audit.json"
+          if git diff --cached --quiet; then exit 0; fi
+          git commit -m 'data: audit existing rider history before extended collection'
+          git push origin HEAD:refs/heads/"$TARGET"
+      - name: Collect pilot, January 1-3 2021
+        run: |
+          if [ ! -f "$OUTPUT/batches/20210101_20210103/summary.json" ]; then
+            python -u research/rider_history_extended/collect.py collect --start 2021-01-01 --end 2021-01-03 --pause 1
+          fi
+      - name: Save pilot results even if some requests failed
+        if: always()
+        run: |
+          if [ ! -d "$OUTPUT/batches/20210101_20210103" ]; then exit 0; fi
+          git add -f "$OUTPUT/batches/20210101_20210103"
+          if git diff --cached --quiet; then exit 0; fi
+          git commit -m 'data: save extended rider history pilot 2021-01-01 to 2021-01-03'
+          git push origin HEAD:refs/heads/"$TARGET"
+      - name: Verify real pilot coverage before scheduling all periods
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          s=json.loads(Path('data/rider_history_extended/batches/20210101_20210103/summary.json').read_text())
+          assert not s['blocked_or_stopped'],s
+          assert not s['daily_discovery_failures'],s
+          assert s['new_full_result_races']+s['archived_skipped']>0,s
+          assert s['failures']<=max(2,s['discovered_men_candidates']*.1),s
+          print('PILOT_OK',s['new_full_result_races'],s['new_rider_rows'],s['archived_skipped'])
+          PY
+      - id: plan
+        name: Generate remaining non-overlapping 16-day batches
+        run: |
+          python - <<'PY'
+          import json,os
+          from datetime import date,timedelta
+          d=date(2021,1,4);end=date(2026,12,21);b=[]
+          while d<=end:
+              n=min(end,d+timedelta(days=15))
+              b.append({'start':str(d),'end':str(n)})
+              d=n+timedelta(days=1)
+          assert len(b)<256
+          with open(os.environ['GITHUB_OUTPUT'],'a') as f:f.write('matrix='+json.dumps({'include':b},separators=(',',':'))+'\n')
+          print('Planned remaining batches',len(b))
+          PY
+  collect:
+    needs: index_and_pilot
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    strategy:
+      fail-fast: true
+      max-parallel: 1
+      matrix: ${{ fromJSON(needs.index_and_pilot.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: data/rider-history-2021-2026
+          fetch-depth: 1
+          filter: blob:none
+          sparse-checkout: |
+            src
+            research/rider_history_extended
+            research/rider_condition_2025_2026h1
+            data/rider_history_extended
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -e '.[scrape]'
+      - name: Recover missing entries and full results
+        env:
+          START: ${{ matrix.start }}
+          END: ${{ matrix.end }}
+        run: |
+          batch="$OUTPUT/batches/${START//-/}_${END//-/}"
+          if [ -f "$batch/summary.json" ]; then
+            python -c 'import json,sys; s=json.load(open(sys.argv[1])); assert not s["blocked_or_stopped"],s' "$batch/summary.json"
+          else
+            python -u research/rider_history_extended/collect.py collect --start "$START" --end "$END" --pause 1
+          fi
+      - name: Persist batch, including failures and unmapped race IDs
+        if: always()
+        env:
+          START: ${{ matrix.start }}
+          END: ${{ matrix.end }}
+        run: |
+          batch="$OUTPUT/batches/${START//-/}_${END//-/}"
+          if [ ! -d "$batch" ]; then exit 0; fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -f "$batch"
+          if git diff --cached --quiet; then exit 0; fi
+          git commit -m "data: rider history $START to $END"
+          git push origin HEAD:refs/heads/"$TARGET"
+  final_audit:
+    needs: [index_and_pilot, collect]
+    if: always() && needs.index_and_pilot.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: data/rider-history-2021-2026
+          sparse-checkout: data/rider_history_extended
+      - name: Summarize unique archived and new races, never count duplicates
+        run: |
+          python - <<'PY'
+          import csv,json,gzip
+          from pathlib import Path
+          from datetime import date,timedelta
+          from collections import Counter
+          p=Path('data/rider_history_extended')
+          with gzip.open(p/'archive_index.json.gz','rt') as f:old=json.load(f)
+          new={}; total=0; covered=set();batches=[];duplicates=[];by_year=Counter()
+          for b in sorted((p/'batches').glob('*/summary.json')):
+              s=json.loads(b.read_text());batches.append(s)
+              a,z=map(date.fromisoformat,s['period'])
+              if not s['blocked_or_stopped']:
+                  covered.update(str(a+timedelta(days=i)) for i in range((z-a).days+1))
+              with (b.parent/'entries.csv').open(encoding='utf-8-sig',newline='') as f:
+                  for r in csv.DictReader(f):
+                      rid=r['race_id']; key=(rid,r['car_no'])
+                      if rid in old or key in new:duplicates.append(key);continue
+                      new[key]=1;by_year[r['race_date'][:4]]+=1
+          expected=(date(2026,12,21)-date(2021,1,1)).days+1
+          report={'archive_complete_races':len(old),'archive_rider_rows':sum(x['entries'] for x in old.values()),'new_unique_rider_rows':len(new),'new_unique_races':len({r[0] for r in new}),'new_rider_rows_by_year':dict(by_year),'duplicate_keys_excluded':len(duplicates),'expected_days':expected,'days_attempted_without_block':len(covered),'batches_saved':len(batches),'collection_failures':sum(s['failures'] for s in batches),'unmapped_daily_links':sum(s['unmapped_daily_links'] for s in batches),'daily_index_failures':sum(len(s['daily_discovery_failures']) for s in batches),'nationwide_completeness_certified':False}
+          (p/'collection_audit.json').write_text(json.dumps(report,ensure_ascii=False,indent=2))
+          print(json.dumps(report,ensure_ascii=False,indent=2))
+          PY
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -f "$OUTPUT/collection_audit.json"
+          if git diff --cached --quiet; then exit 0; fi
+          git commit -m 'data: audit extended rider history collection'
+          git push origin HEAD:refs/heads/"$TARGET"
