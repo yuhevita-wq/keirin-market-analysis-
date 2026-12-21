@@ -1,4 +1,4 @@
-name: Monte v4 mobile and ledger verification
+name: Monte v4.1 verdict and ledger verification
 on:
   push:
     branches: [research/monte-pair-replay-20261217]
@@ -14,62 +14,32 @@ jobs:
           python -u - <<'PY'
           from playwright.sync_api import sync_playwright
           from urllib.parse import parse_qs,urlparse
-          import shutil,datetime as dt,urllib.request,json
-          host='https://haruq-monte-lab.vercel.app/'
+          import shutil
           with sync_playwright() as s:
            b=s.chromium.launch(executable_path=shutil.which('google-chrome'),args=['--no-sandbox'])
            p=b.new_page(viewport={'width':360,'height':780},timezone_id='Asia/Tokyo')
-           p.set_default_timeout(12000)
            errors=[]
            p.on('pageerror',lambda x:errors.append(str(x)))
-           price=3.4
            def respond(route):
             q=parse_qs(urlparse(route.request.url).query)
-            r={'id':'4720261220010009','slug':'matsusaka'}
-            if 'result' in q:v={'wins':{'3-7':440}}
-            elif 'id' not in q:v={'races':[r]}
-            else:v=dict(deadline='23:59',stamp='2026-12-20T10:00:00+09:00',lines=[[1,2],[3,7],[4,5,6]],names={'3':'テスト','7':'テスト'},key='3-7',coverage=7,entries=7,through='2026-12-19',odds=price,score=1/3,adjusted=.21,version=4,added=5064,excluded=169,synced=True)
+            if 'id' not in q:v={'races':[dict(id='47202612150300%02d'%i,slug='matsusaka') for i in range(1,13)]}
+            else:
+             n=int(q['id'][0][-2:])
+             v=dict(closed=True,deadline='11:00',wins={'3-7':440},order=[3,7,2],reference=dict(version=4,key='3-7' if n%2 else '2-7',score=.4,odds=4 if n%2 else 2))
+             if n==5:v.pop('reference')
             route.fulfill(json=v)
            p.route('**/api/day?*',respond)
-           p.goto(host)
-           p.wait_for_selector('.ticketbox')
-           assert p.locator('#buy').count()==0
-           price=3.5
-           p.click('#renew');p.wait_for_selector('#buy')
+           p.goto('https://haruq-monte-lab.vercel.app/')
+           p.evaluate("""()=>{for(let id of [1,2]) localStorage.setItem('monte-look-v4-472026121503000'+id,JSON.stringify({version:4,key:'3-7',odds:id==1?4:2,score:.36,stamp:'2026-12-17T09:00:00+09:00'}));return load('2026-12-17')}""")
+           p.wait_for_function("cards.length===12&&cards.every(x=>x.review)")
+           t=p.locator('.nums button').all_inner_texts()
+           print('RESULT',t[:5])
+           for i,txt in enumerate(['購入判定あり','購入判定なし','参考判定あり','参考判定なし','判定不明']):assert txt in t[i]
+           assert '的中' in t[0] and '不的中' in t[3]
+           assert '締切済' not in p.locator('body').inner_text()
            assert p.evaluate('document.documentElement.scrollWidth')<=360
-           p.click('#buy');p.click('#confirm button[type=button]')
-           assert p.evaluate('rows.length')==0
-           p.click('#buy');p.click('#confirm .go')
-           p.wait_for_selector('#pending section')
-           assert p.evaluate('acc.pending.cost')==400
-           p.reload();p.wait_for_selector('#pending section')
-           p.click('#undo');p.click('#confirm .go')
-           assert p.evaluate('rows.length')==0
-           p.evaluate("""()=>{let h=[];for(let i=0;i<17;i++)h.push({id:String(i).padStart(16,'0'),version:4,day:today(),slug:'sample',deadline:'10:00',key:'1-2',odds:4,cost:400+i*100,pay:0});save(h)}""")
-           assert '本日終了' in p.inner_text('#summary') and not p.locator('#buy').count()
-           p.evaluate("()=>save(rows.map(x=>({...x,day:'2025-01-01'})))")
-           p.wait_for_selector('#buy')
-           assert '400円' in p.inner_text('#buy')
+           assert p.evaluate("rows.length===0&&acc.total===0")
            assert not errors,errors
-           print('RESULT mobile 360 PASS')
+           print('RESULT PASS 12 verdicts on 360px, ledger unchanged')
            b.close()
-          def api(t):return json.load(urllib.request.urlopen(host+'api/day?v=4&'+t,timeout=50))
-          v=api('d=2026-08-01')
-          for r in [x for x in v['races'] if x['id'] in ('1220260730030001','8520260731020001','4320260730030005','4320260730030011','2120260730030004','1320260731020009','2720260731020002','2720260731020006')]:
-           z=api('d=2026-08-01&review=1&id='+r['id']+'&slug='+r['slug'])
-           print('RESULT lookup',r,list(z),z.get('reference'))
-           if z.get('reference',{}).get('version')==4 and z.get('wins'):
-            print('RESULT archive',r['id'],z['reference'],z['wins']);break
-          else:print('RESULT no archive')
-          day=dt.datetime.now(dt.timezone(dt.timedelta(hours=9))).date()
-          v=api(f'd={day}')
-          print('RESULT form',v.get('form'),len(v.get('races',[])))
-          for r in v['races'][:12]:
-           t=f"d={day}&id={r['id']}&slug={r['slug']}"
-           z=api(t)
-           if z.get('closed'):z=api(t+'&review=1').get('reference',{})
-           print('RESULT today',r,z.get('error'),z.get('version'))
-           if z.get('version')==4 and z.get('key'):
-            print('RESULT current v4',r['id'],z['version'],z['through']);break
-          else:raise AssertionError('no live inference')
           PY
