@@ -1,0 +1,30 @@
+name: All-race lab exact finish history
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '15 18 * * *'
+    - cron: '15 6 * * *'
+  push:
+    branches: [main]
+    paths: [.github/workflows/all-race-boost-history.yml]
+permissions:
+  contents: write
+concurrency:
+  group: all-race-boost-history-v1
+  cancel-in-progress: false
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@11bd719afce96aae627cc4cd35d0646960ab51e4
+        with:
+          ref: all-race-boost-history-v1
+          fetch-depth: 1
+      - name: Set up runtime
+        run: python -m pip install requests==2.32.5 beautifulsoup4==4.14.3 lxml==6.0.2
+      - name: Collect exact ranks before today
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          python -u collector/collect_exact.py
