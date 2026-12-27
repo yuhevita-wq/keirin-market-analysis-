@@ -90,10 +90,31 @@ def scan_archive():
     (DEST/'archive_audit.json').write_text(json.dumps(summary,ensure_ascii=False,indent=2),encoding='utf-8')
     print('ARCHIVE_AUDIT',json.dumps({k:v for k,v in summary.items() if k!='source_counts_non_additive'},ensure_ascii=False),flush=True)
 class SourceBlocked(BaseException):pass
-def collect(start,end,pause):
+def collect(start,end,pause,resume=False):
     old.DAY_LOW,old.DAY_HIGH=START,END
     with gzip.open(INDEX,'rt',encoding='utf-8') as f:known=json.load(f)
     out=DEST/'batches'/f'{start:%Y%m%d}_{end:%Y%m%d}'
+    deferred=set()
+    if resume:
+        prior=out
+        saved=json.loads((prior/'summary.json').read_text(encoding='utf-8'))
+        if saved.get('blocked_or_stopped')!='15 consecutive failures; stop and investigate instead of continuing requests':
+            raise RuntimeError('resume only permitted for investigated consecutive parse failures')
+        failures=read_csv(prior/'failures.csv')
+        if not failures or any('race date not found on race page' not in r['reason'] and 'result table not found' not in r['reason'] for r in failures):
+            raise RuntimeError('unclassified failure, investigate manually')
+        # Retain the interrupted batch unchanged. Do not request its saved races or failed URLs again.
+        saved_races=read_csv(prior/'races.csv')
+        saved_entries=read_csv(prior/'entries.csv')
+        saved_results=read_csv(prior/'results.csv')
+        ek={(r['race_id'],r['car_no']) for r in saved_entries}
+        rk={(r['race_id'],r['car_no']) for r in saved_results}
+        assert len(ek)==len(saved_entries)==len(saved_results)==len(rk) and ek==rk
+        assert {r['race_id'] for r in saved_races}=={r[0] for r in ek}
+        for r in saved_races:
+            known[r['race_id']]={'source':str(prior.relative_to(ROOT))}
+        deferred={r['race_id'] for r in failures}
+        out=prior.with_name(prior.name+'_resume')
     if (out/'summary.json').exists():raise RuntimeError('immutable batch already saved')
     sess=base.make_session(); sess.mount('https://',HTTPAdapter(max_retries=0))
     def fetch(url):
@@ -157,6 +178,7 @@ def collect(start,end,pause):
         consecutive=0
         for i,(rid,(ref,grades)) in enumerate(sorted(records.items())):
             if rid in known:skipped+=1;continue
+            if rid in deferred:continue
             last=rid
             try:
                 v=one(rid,ref,grades)
@@ -176,15 +198,15 @@ def collect(start,end,pause):
     assert all(start<=rid_day(r)<=end for r in ridset)
     old.emit(out/'races.csv',RF,races);old.emit(out/'entries.csv',EF,entries);old.emit(out/'results.csv',TF,results);old.emit(out/'failures.csv',old.FAIL_FIELDS,failure)
     old.emit(out/'unmapped.csv',['race_id','source_url'],[{'race_id':k,'source_url':v} for k,v in sorted(unmapped.items())])
-    summary={'period':[str(start),str(end)],'discovered_men_candidates':len(records),'archived_skipped':skipped,'new_full_result_races':len(races),'new_rider_rows':len(entries),'new_races_with_lines':sum(r['line_status']=='published' for r in races),'line_status_counts':dict(Counter(r['line_status'] for r in races)),'failures':len(failure),'unmapped_daily_links':len(unmapped),'daily_discovery_failures':discovery_fail,'conflicts':conflicts,'girls_excluded':girls,'blocked_or_stopped':blocked,'last_processed':last,'incomplete':bool(blocked or failure or discovery_fail or unmapped),'historical_snapshot_status':'not contemporaneously verified','nationwide_completeness_certified':False}
+    summary={'period':[str(start),str(end)],'discovered_men_candidates':len(records),'archived_skipped':skipped,'new_full_result_races':len(races),'new_rider_rows':len(entries),'new_races_with_lines':sum(r['line_status']=='published' for r in races),'line_status_counts':dict(Counter(r['line_status'] for r in races)),'failures':len(failure),'deferred_prior_failed_races':len(deferred),'unmapped_daily_links':len(unmapped),'daily_discovery_failures':discovery_fail,'conflicts':conflicts,'girls_excluded':girls,'blocked_or_stopped':blocked,'last_processed':last,'incomplete':bool(blocked or failure or discovery_fail or unmapped or deferred),'historical_snapshot_status':'not contemporaneously verified','nationwide_completeness_certified':False}
     (out/'summary.json').write_text(json.dumps(summary,ensure_ascii=False,indent=2),encoding='utf-8')
     print('BATCH_REPORT',json.dumps({k:v for k,v in summary.items() if k not in ('conflicts','daily_discovery_failures')},ensure_ascii=False),flush=True)
     if blocked or not records or not (skipped or races):return 2
     return 0
 def main():
-    p=argparse.ArgumentParser();p.add_argument('mode',choices=['index','collect']);p.add_argument('--start');p.add_argument('--end');p.add_argument('--pause',type=float,default=1.0);a=p.parse_args()
+    p=argparse.ArgumentParser();p.add_argument('mode',choices=['index','collect']);p.add_argument('--start');p.add_argument('--end');p.add_argument('--pause',type=float,default=1.0);p.add_argument('--resume',action='store_true');a=p.parse_args()
     if a.mode=='index':scan_archive();return 0
     start,end=date.fromisoformat(a.start),date.fromisoformat(a.end)
     if not START<=start<=end<=END or (end-start).days>15 or a.pause<1:p.error('batch max 16 days; pause >=1 second')
-    return collect(start,end,a.pause)
+    return collect(start,end,a.pause,a.resume)
 if __name__=='__main__':raise SystemExit(main())
