@@ -108,7 +108,7 @@ jobs:
           python - <<'PY'
           import json,os
           from datetime import date,timedelta
-          d=date(2021,1,4);end=date(2026,12,21);b=[]
+          d=date(2022,3,12);end=date(2026,12,21);b=[]
           while d<=end:
               n=min(end,d+timedelta(days=15))
               b.append({'start':str(d),'end':str(n)})
@@ -146,10 +146,16 @@ jobs:
           END: ${{ matrix.end }}
         run: |
           batch="$OUTPUT/batches/${START//-/}_${END//-/}"
-          if [ -f "$batch/summary.json" ]; then
+          if [ "$START" = 2022-03-12 ] && [ "$END" = 2022-03-27 ]; then
+            if [ -f "${batch}_resume/summary.json" ]; then
+              python -c 'import json,sys; s=json.load(open(sys.argv[1])); assert not s["blocked_or_stopped"],s' "${batch}_resume/summary.json"
+            else
+              python -u research/rider_history_extended/collect.py collect --start "$START" --end "$END" --pause 2 --resume
+            fi
+          elif [ -f "$batch/summary.json" ]; then
             python -c 'import json,sys; s=json.load(open(sys.argv[1])); assert not s["blocked_or_stopped"],s' "$batch/summary.json"
           else
-            python -u research/rider_history_extended/collect.py collect --start "$START" --end "$END" --pause 1
+            python -u research/rider_history_extended/collect.py collect --start "$START" --end "$END" --pause 2
           fi
       - name: Persist batch, including failures and unmapped race IDs
         if: always()
@@ -158,6 +164,7 @@ jobs:
           END: ${{ matrix.end }}
         run: |
           batch="$OUTPUT/batches/${START//-/}_${END//-/}"
+          if [ "$START" = 2022-03-12 ] && [ "$END" = 2022-03-27 ]; then batch="${batch}_resume"; fi
           if [ ! -d "$batch" ]; then exit 0; fi
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
@@ -184,9 +191,12 @@ jobs:
           from collections import Counter
           p=Path('data/rider_history_extended')
           with gzip.open(p/'archive_index.json.gz','rt') as f:old=json.load(f)
-          new={}; total=0; covered=set();batches=[];duplicates=[];by_year=Counter()
+          new={}; total=0; covered=set();batches=[];duplicates=[];by_year=Counter();unmapped_ids=set();failure_ids=set()
           for b in sorted((p/'batches').glob('*/summary.json')):
               s=json.loads(b.read_text());batches.append(s)
+              for name,ids in [('unmapped.csv',unmapped_ids),('failures.csv',failure_ids)]:
+                  with (b.parent/name).open(encoding='utf-8-sig',newline='') as f:
+                      ids.update(r['race_id'] for r in csv.DictReader(f))
               a,z=map(date.fromisoformat,s['period'])
               if not s['blocked_or_stopped']:
                   covered.update(str(a+timedelta(days=i)) for i in range((z-a).days+1))
@@ -196,7 +206,7 @@ jobs:
                       if rid in old or key in new:duplicates.append(key);continue
                       new[key]=1;by_year[r['race_date'][:4]]+=1
           expected=(date(2026,12,21)-date(2021,1,1)).days+1
-          report={'archive_complete_races':len(old),'archive_rider_rows':sum(x['entries'] for x in old.values()),'new_unique_rider_rows':len(new),'new_unique_races':len({r[0] for r in new}),'new_rider_rows_by_year':dict(by_year),'duplicate_keys_excluded':len(duplicates),'expected_days':expected,'days_attempted_without_block':len(covered),'batches_saved':len(batches),'collection_failures':sum(s['failures'] for s in batches),'unmapped_daily_links':sum(s['unmapped_daily_links'] for s in batches),'daily_index_failures':sum(len(s['daily_discovery_failures']) for s in batches),'nationwide_completeness_certified':False}
+          report={'archive_complete_races':len(old),'archive_rider_rows':sum(x['entries'] for x in old.values()),'new_unique_rider_rows':len(new),'new_unique_races':len({r[0] for r in new}),'new_rider_rows_by_year':dict(by_year),'duplicate_keys_excluded':len(duplicates),'expected_days':expected,'days_attempted_without_block':len(covered),'batches_saved':len(batches),'collection_failures':len(failure_ids),'unmapped_daily_links':len(unmapped_ids),'daily_index_failures':sum(len(s['daily_discovery_failures']) for s in batches),'nationwide_completeness_certified':False}
           (p/'collection_audit.json').write_text(json.dumps(report,ensure_ascii=False,indent=2))
           print(json.dumps(report,ensure_ascii=False,indent=2))
           PY
