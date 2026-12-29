@@ -101,7 +101,8 @@ def collect(start,end,pause,resume=False):
         if saved.get('blocked_or_stopped')!='15 consecutive failures; stop and investigate instead of continuing requests':
             raise RuntimeError('resume only permitted for investigated consecutive parse failures')
         failures=read_csv(prior/'failures.csv')
-        if not failures or any('race date not found on race page' not in r['reason'] and 'result table not found' not in r['reason'] for r in failures):
+        allowed_reasons=('CollectorError: race date not found on race page','ResultPayoutError: result table not found','ValueError: race identity/date mismatch')
+        if not failures or any(not all(part.strip() in allowed_reasons for part in r['reason'].split(' | ')) for r in failures):
             raise RuntimeError('unclassified failure, investigate manually')
         # Retain the interrupted batch unchanged. Do not request its saved races or failed URLs again.
         saved_races=read_csv(prior/'races.csv')
