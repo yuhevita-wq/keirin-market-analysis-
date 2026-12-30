@@ -1,0 +1,31 @@
+# HARUQ ATLAS v1.0
+
+HARUQ CORE（予測エンジン）に対する独立した競輪データ基盤の名称。原本データ、暗号化オッズ、既存モデル、本番アプリは変更しない。対象範囲は2021年1月1日〜2026年11月30日。ガールズ除外方針。
+
+## 源泉と監査済み実数（2026-12-30）
+
+* `../result_universe_v2/` と `../audits/result_universe_merged_v2.json`: 2021〜2026年6月の検証済み着順136,906R。新規48,739R、既存との矛盾0。
+* `../odds_ciphertext/` と `../audits/odds_seven_bet_archive_count.json`: 2021〜2026年6月、暗号化7券種保存134,336R以上（厳密なユニーク件数は復号照合が必要）。
+* `../odds_universe_v1/`, `../audits/odds_census_coverage.json`: 2021〜2026年6月、完全な3連単・3連複の価格グリッド99,310R（監査時点）。
+* `../audits/historical_training_coverage_v1.json`: 旧監査時点で着順+使用可能な出走表92,035R、公開ラインが出走選手をカバー88,077R、全員得点87,862R、数値払戻87,201R。
+* `../rider_condition_2025_202610_full/`: 2025年1月〜2026年10月、出走表45,680R、選手出走325,495行。氏名・県・期による選手キーは暫定。
+* `../all_classes/`: S級・A1/A2・A3・グレード別原本への整理入口。原本との重複を加算しない。
+* 2026年11月分は別収集の過去報告1,931R（117R未取得）。今回のGitHub上の正確な保存先と統合結果は未確認。各件数は重なりがあり足し算禁止。
+
+## スキーマ
+
+- race: race_id, race_date, track, meeting_grade, race_no, race_type, start_time, deadline, entry_count, predicted_line_formation, line_status, provenance.
+- entrant: race_id + car_no, player_name, prefecture, age, term, class, style, gear, score, s_count, b_count, nige_count, makuri_count, sashi_count, mark_count, first_count, second_count, third_count, outside_count, win_rate, top2_rate, top3_rate, line_id, line_position, line_size, line_role, prediction_mark, evaluation.
+- result: race_id + car_no, finish_position, finish_text, margin, last200, winning_method, sb, result_comment, provenance.
+- odds: race_id + ticket_type + combination + odds_phase, odds, market_rank, odds_status, total_votes, odds_as_of, provenance. 7券種は2枠単/複、2車単/複、ワイド、3連単/複。未発売・取消・幅のある価格を通常の単一数値に捏造変換しない。
+- payout: race_id + ticket_type + combination, payout_yen, popularity, status, provenance.
+
+## 勾配ブースティング入口
+
+`python data/haruq_atlas/build_rider_matrix.py --source data/2025/s_class_f1_all_parts/2025_q1 --out /tmp/atlas`
+
+--source は races.csv, entries.csv, results.csv（.csv.gzも可）が揃う正規ソースを明示して繰り返せる。出力 features.csv.gz / labels.csv.gz。1行1選手、race_id+car_noで照合、同一レース内の相対スコアと順位、明示した特徴量のみを作る。着順・払戻・確定オッズは独立。矛盾する重複は停止し、欠損を0に変換しない。標準的1〜3着と出走者集合が一致しないものは除外。レース種別が明確に男子対象と判定できないものも除外する。この入口は一部スキーマに対応する初版であり、全アーカイブ統合・全期間の行数確認・復号・学習は未実施。
+
+学習時は race_id/car_no/date を識別または時系列分割にのみ使い、カテゴリをCatBoost等に明示。ランダムな選手行分割をせず時系列かつレース単位で分割する。過去カードの取得時点は発走前のスナップショットと証明されていないため、フィールドは候補であって本番利用前に時点監査を通す。履歴特徴量は当該レースより前の記録のみで計算。予測印・外部評価・確定オッズは独立モデルから除外し、確定オッズは事後の市場評価専用とする。
+
+代表サンプル: 2025-01-01 伊東F1 8R, 9R、14選手で出力テスト済み。各レースの1/2/3着ラベル各1件を確認。
