@@ -1,0 +1,43 @@
+name: HARUQ CORE shared history feed
+on:
+  workflow_run:
+    workflows: ["HARUQ ATLAS daily accumulation"]
+    types: [completed]
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'data/haruq_atlas/export_core_feed.py'
+      - '.github/workflows/haruq-core-feed.yml'
+permissions:
+  contents: write
+concurrency:
+  group: haruq-core-shared-feed
+  cancel-in-progress: false
+jobs:
+  export:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          sparse-checkout: |
+            data/haruq_atlas
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Export only validated race/result records
+        run: python data/haruq_atlas/export_core_feed.py
+      - name: Publish versioned monthly feeds and index
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -f data/haruq_atlas/core_feed
+          git diff --cached --quiet && exit 0
+          git commit -m 'ATLAS: refresh shared CORE result history'
+          for i in 1 2 3; do
+            git pull --rebase origin main && git push origin HEAD:main && exit 0
+            sleep 5
+          done
+          exit 1
