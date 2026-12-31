@@ -1,0 +1,51 @@
+name: CORE 1.1 November encrypted archive readback
+on:
+  push:
+    branches: [integration/core11-november-readback-20261231]
+    paths: ['.github/workflows/core11-november-readback.yml']
+permissions:
+  contents: read
+jobs:
+  readback:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Read only November draft ciphertext and verify hashes
+        run: |
+          python -u - <<'PY'
+          import json,os,hashlib,subprocess,concurrent.futures
+          from pathlib import Path
+          repo=os.environ['GH_REPO'];root=f'repos/{repo}'
+          def api(p):
+              return subprocess.check_output(['gh','api',p])
+          rels=json.loads(subprocess.check_output(['gh','api','--paginate','--slurp',root+'/releases?per_page=100']))
+          rel=next(r for pg in rels for r in pg if r['tag_name']=='haruq-full-race-v1-2026-11' and r['draft'])
+          assets=json.loads(subprocess.check_output(['gh','api','--paginate','--slurp',root+f"/releases/{rel['id']}/assets?per_page=100"]))
+          items={a['name']:a for pg in assets for a in pg}
+          def get(a):
+              return subprocess.check_output(['gh','api','-H','Accept: application/octet-stream',root+f"/releases/assets/{a['id']}"])
+          manifests=sorted((a for n,a in items.items() if n.startswith('month-2026-11-') and n.endswith('.json')),key=lambda a:a['id'],reverse=True)
+          for a in manifests:
+              data=get(a);m=json.loads(data)
+              if m.get('complete_calendar') and m.get('month')=='2026-11' and m.get('release_id')==rel['id']:break
+          else:raise ValueError('no complete manifest')
+          out=Path('ciphertext');out.mkdir();(out/'november-manifest.json').write_bytes(data)
+          assert [d['date'] for d in m['days']]==[f'2026-11-{i:02d}' for i in range(1,31)]
+          def save(d):
+              if not d['complete_races']:return
+              a=items[d['asset_name']];b=get(a)
+              assert hashlib.sha256(b).hexdigest()==d['ciphertext_sha256']
+              (out/a['name']).write_bytes(b)
+              print(d['date'],d['complete_races'],flush=True)
+          with concurrent.futures.ThreadPoolExecutor(5) as ex:list(ex.map(save,m['days']))
+          print('verified',m['complete_races'],m['remaining_failures'])
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: core11-november-ciphertext
+          path: ciphertext/
+          retention-days: 1
+          compression-level: 0
