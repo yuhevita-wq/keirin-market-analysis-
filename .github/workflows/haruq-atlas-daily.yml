@@ -1,0 +1,119 @@
+name: HARUQ ATLAS daily accumulation
+on:
+  schedule:
+    # Japan: 03:30 next day / 12:30 same day (UTC+9).
+    - cron: '30 18 * * *'
+    - cron: '30 3 * * *'
+  workflow_dispatch:
+    inputs:
+      max_days:
+        description: 'Maximum unresolved days per run (1-31)'
+        default: '31'
+        required: false
+        type: string
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/haruq-atlas-daily.yml'
+permissions:
+  contents: write
+concurrency:
+  group: haruq-full-race-collection
+  cancel-in-progress: false
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          sparse-checkout: |
+            data/haruq_atlas
+      - uses: actions/checkout@v4
+        with:
+          ref: c8a32be2ee464bc8c74fac472bbf53a0dc2b90c5
+          path: collector
+          sparse-checkout: |
+            odds_market
+            src
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install requests beautifulsoup4 lxml pandas
+      - name: Verify daily collection and retry behavior offline
+        run: |
+          python -m py_compile data/haruq_atlas/collect_daily_readable.py
+          python data/haruq_atlas/test_daily_readable.py
+      - name: Accumulate each date independently
+        shell: bash
+        env:
+          PYTHONPATH: ${{ github.workspace }}/collector:${{ github.workspace }}/collector/src
+          MAX_DAYS: ${{ inputs.max_days || (github.event_name == 'push' && '31' || '7') }}
+        run: |
+          set -euo pipefail
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          script=data/haruq_atlas/collect_daily_readable.py
+          root=data/haruq_atlas/readable
+          python "$script" plan --limit "$MAX_DAYS" > "$RUNNER_TEMP/atlas-days.txt"
+          cat "$RUNNER_TEMP/atlas-days.txt"
+          push_updates() {
+            for attempt in 1 2 3; do
+              if git -c rebase.autoStash=true pull --rebase origin main && git push origin HEAD:main; then return 0; fi
+              # Only retry non-conflicting pushes. Never force or reset a remote branch.
+              if git status --porcelain | grep -q '^UU\|^AA\|^DU\|^UD\|^AU\|^UA\|^DD'; then return 1; fi
+              sleep 10
+            done
+            return 1
+          }
+          status=0
+          while IFS= read -r day; do
+            [ -n "$day" ] || continue
+            code=0
+            python -u "$script" collect --day "$day" || code=$?
+            # Code 3 means unfilled rows; code 42 means explicit source block.
+            # Other errors are integrity failures: don't commit that day's files.
+            if [ "$code" -ne 0 ] && [ "$code" -ne 3 ] && [ "$code" -ne 42 ]; then
+              echo "::error::ATLAS integrity or execution failure $day ($code)"
+              exit "$code"
+            fi
+            python "$script" coverage
+            git add -f "$root/${day:0:7}/$day" "$root/daily-index.json"
+            # Track only coverage summaries of months beginning Dec 2026, not old raw files.
+            git add -f "$root/${day:0:7}/coverage.json"
+            # coverage may generate summaries for other months; add them too, explicitly excluding November.
+            while IFS= read -r -d '' f; do
+              [[ "$f" > "$root/2026-11/coverage.json" ]] && git add -f "$f" || true
+            done < <(find "$root" -mindepth 2 -maxdepth 2 -name coverage.json -print0)
+            if ! git diff --cached --quiet; then
+              git commit -m "ATLAS daily public data $day"
+              push_updates
+            fi
+            if [ "$code" -eq 42 ]; then
+              echo "::warning::Source refused requests or rate-limited; terminating and retaining collected data."
+              exit 42
+            elif [ "$code" -eq 3 ]; then
+              status=3
+            fi
+          done < "$RUNNER_TEMP/atlas-days.txt"
+          # Even if no dates were pending, update the dashboard only if contents changed.
+          python "$script" coverage
+          git add -f "$root/daily-index.json"
+          while IFS= read -r -d '' f; do
+            [[ "$f" > "$root/2026-11/coverage.json" ]] && git add -f "$f" || true
+          done < <(find "$root" -mindepth 2 -maxdepth 2 -name coverage.json -print0)
+          if ! git diff --cached --quiet; then
+            git commit -m 'ATLAS daily coverage'
+            push_updates
+          fi
+          python - <<'PY'
+          import json
+          c=json.load(open("data/haruq_atlas/readable/daily-index.json"))
+          print("Complete days:",c["complete_days"],"/",c["expected_days"])
+          print("Unresolved:",c["incomplete_dates"])
+          if c["incomplete_dates"]:
+              raise SystemExit("Unresolved dates remain; automatic retry will resume.")
+          PY
+          exit "$status"
