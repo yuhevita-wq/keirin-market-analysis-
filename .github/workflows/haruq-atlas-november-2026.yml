@@ -1,0 +1,53 @@
+name: ATLAS November 2026 archive integration and targeted repair
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/haruq-atlas-november-2026.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: haruq-full-race-collection
+  cancel-in-progress: false
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: data/haruq_atlas
+      - name: Verify authenticated archive and all November ciphertext assets
+        run: python3 data/haruq_atlas/import_full_archive.py --month 2026-11 --verify-only
+  repair:
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: data/haruq_atlas
+      - uses: actions/checkout@v4
+        with:
+          ref: c8a32be2ee464bc8c74fac472bbf53a0dc2b90c5
+          path: collector
+          sparse-checkout: |
+            odds_market
+            src
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install requests beautifulsoup4 lxml
+      - name: Retry only previously unresolved race IDs, seal additions with existing public certificate
+        working-directory: collector
+        env:
+          PYTHONPATH: .:src
+        run: python -u ../data/haruq_atlas/recover_november.py
+      - name: Verify integrated base and supplemental ciphertext
+        run: python data/haruq_atlas/import_full_archive.py --month 2026-11 --verify-only
