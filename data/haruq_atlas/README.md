@@ -49,3 +49,9 @@ python data/haruq_atlas/build_rider_matrix.py \
 出力はフルレコードJSONL（全券種確定オッズを含む）・race/entry/result/payout CSV。予測用行列と結果は既存の変換器で分離。選手履歴は未結合、時点検証は未完了。復号鍵が利用できない環境では実データの復号と学習を行ったと主張しない。
 
 未取得117Rの再取得は `recover_november.py` が元の失敗台帳の race_id だけを対象にし、成功分を既存のドラフトリリース内の追加暗号化ファイルと監査台帳として追記する。既存の1,931Rを再取得・上書きしない。インポートは追加台帳のID重複、元の失敗対象への所属、ハッシュを検証してから取り込む。
+
+## 11月の秘密鍵不要データ（再取得）
+
+暗号化原本の索引・整合性検証は、学習可能な現物の取得とは異なる。別経路で公開出走表、ライン予想、全選手着順、払戻を収集し、`readable/2026-11/2026-11-DD/` に日別の races.csv.gz / entries.csv.gz / results.csv.gz / payouts.csv.gz / summary.json としてコミットする。秘密鍵・復号処理は不要。公開ソースの明示的なアクセス拒否・レート制限で停止する。取得済み日・成功したrace_idを再取得しない。未取得、非標準着順、ライン欠損、女子除外を区別する。
+
+[GitHub Actions](https://github.com/yuhevita-wq/keirin-market-analysis-/actions/workflows/haruq-atlas-november-readable.yml) が収集・監査し、`readable/2026-11/coverage.json` と `readable/2026-11/training/{features,labels}.csv.gz` を生成する。完了日は台帳による実測値のみ。11月全日が埋まるまで完了扱いしない。公開カード等の再取得であり、暗号化された7券種確定オッズはこの経路に含めず、暗号化原本を変更しない。発走前時点の監査とCORE学習は別工程。
