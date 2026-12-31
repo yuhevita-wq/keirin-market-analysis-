@@ -1,0 +1,97 @@
+name: ATLAS November 2026 readable public data
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/haruq-atlas-november-readable.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: haruq-full-race-collection
+  cancel-in-progress: false
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          sparse-checkout: data/haruq_atlas
+      - uses: actions/checkout@v4
+        with:
+          ref: c8a32be2ee464bc8c74fac472bbf53a0dc2b90c5
+          path: collector
+          sparse-checkout: |
+            odds_market
+            src
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install requests beautifulsoup4 lxml pandas
+      - name: Collect and save each day independently
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          export PYTHONPATH="$PWD/collector:$PWD/collector/src"
+          python -m py_compile data/haruq_atlas/collect_november_readable.py
+          base=data/haruq_atlas/readable/2026-11
+          for n in $(seq -w 1 30); do
+            folder="$base/2026-11-$n"
+            code=0
+            python -u data/haruq_atlas/collect_november_readable.py --day "2026-11-$n" --out "$folder" || code=$?
+            git add -f "$folder"
+            if ! git diff --cached --quiet; then
+              git commit -m "ATLAS readable November 2026 day $n"
+              git -c rebase.autoStash=true pull --rebase origin main
+              git push origin HEAD:main
+            fi
+            if [ "$code" -ne 0 ]; then
+              echo "Collection stopped, previous dates saved; exit $code"
+              exit "$code"
+            fi
+          done
+      - name: Build and audit readable training tables
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          base=data/haruq_atlas/readable/2026-11
+          mkdir -p "$base"
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          p=Path("data/haruq_atlas/readable/2026-11")
+          days=[json.loads(f.read_text()) for f in sorted(p.glob("2026-11-*/summary.json"))]
+          counts={k:sum(d[k] for d in days) for k in ("discovered","saved_races","entries","results","payouts","published_lines")}
+          counts.update(days_saved=len(days),complete_days=sum(d["complete"] for d in days),girls_excluded=sum(len(d["girls_ids"]) for d in days),days=days)
+          (p/"coverage.json").write_text(json.dumps(counts,ensure_ascii=False,indent=2)+"\n")
+          print({k:v for k,v in counts.items() if k!="days"})
+          PY
+          args=()
+          for f in "$base"/2026-11-*/races.csv.gz; do
+            [ -f "$f" ] || continue
+            args+=(--source "$(dirname "$f")")
+          done
+          if [ "${#args[@]}" -gt 0 ]; then
+            python data/haruq_atlas/build_rider_matrix.py "${args[@]}" --out "$base/training"
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -f "$base/coverage.json"
+          if [ -d "$base/training" ]; then git add -f "$base/training"; fi
+          if ! git diff --cached --quiet; then
+            git commit -m "ATLAS November readable coverage and training export"
+            git -c rebase.autoStash=true pull --rebase origin main
+            git push origin HEAD:main
+          fi
+          python - <<'PY'
+          import json
+          p="data/haruq_atlas/readable/2026-11/coverage.json"
+          c=json.load(open(p))
+          if c["complete_days"]!=30: raise SystemExit("November incomplete; inspect coverage.json and rerun for unresolved races")
+          PY
