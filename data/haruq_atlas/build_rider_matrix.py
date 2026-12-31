@@ -7,7 +7,7 @@ import argparse
 from pathlib import Path
 import pandas as pd
 
-RACE = ["race_date","track","meeting_grade","race_no","race_type","entry_count"]
+RACE = ["race_date","track","meeting_grade","race_no","race_type","entry_count","verified_men"]
 CATS = ["prefecture","class","style","line_role"]
 NUMS = ["age","term","gear","score","s_count","b_count","nige_count","makuri_count",
         "sashi_count","mark_count","first_count","second_count","third_count",
@@ -55,6 +55,7 @@ def build(sources):
     races["race_no"]=pd.to_numeric(races["race_no"],errors="coerce")
     # Girls explicitly excluded; unknown race types excluded rather than guessed.
     men=races["race_type"].fillna("").str.contains(r"A級|Ａ級|S級|Ｓ級|チャレンジ|グランプリ|ＧＰ|GP",regex=True)
+    men |= races["verified_men"].fillna("").isin(["1","True","true"])
     men &= ~races["race_type"].fillna("").str.contains(r"ガールズ|Ｌ級|L級")
     races=races[men & races.race_date.notna() & (races.entry_count==races.race_id.map(race_counts))]
     valid=set(races.race_id)&exact_rosters&standard
