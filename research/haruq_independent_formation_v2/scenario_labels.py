@@ -1,7 +1,7 @@
 """Result-only labels. Preserve the original CORE roster population and exclude result fields from predictors."""
 from pathlib import Path
 from collections import Counter
-import zipfile
+import zipfile,unicodedata
 import numpy as np
 import pandas as pd
 
@@ -10,11 +10,11 @@ METHODS2=('escape','makuri','sashi','mark')
 SCENES=tuple(a+'_'+b for a in METHODS1 for b in METHODS2)+('unresolved',)
 UNKNOWN=len(SCENES)-1
 def method(x):
-    s=str(x).strip().replace('　','')
+    s=unicodedata.normalize('NFKC',str(x)).strip()
     if s in ('逃','逃げ'):return 'escape'
     if s in ('捲','捲り','まくり','マクリ','まく','捲くり'):return 'makuri'
     if s in ('差','差し'):return 'sashi'
-    if s in ('マ','マーク','mark','Ｍ','M'):return 'mark'
+    if s in ('ク','マ','マーク','mark','M'):return 'mark'
     return None
 def scene(a,b):
     a,b=method(a),method(b)
@@ -23,7 +23,7 @@ def scene(a,b):
 def collect(root,history,d,out):
     top=d[d.finish.isin([1,2,3])].sort_values(['race_id','finish'])
     truth={rid:tuple(map(int,g.car_no)) for rid,g in top.groupby('race_id',sort=False)}
-    seen={};audit=Counter()
+    seen={};raw_seen={};audit=Counter()
     def read(f):
         try:
             v=pd.read_csv(f,dtype=str,usecols=lambda c:c in {'race_id','car_no','finish_position','winning_method','sb'},encoding='utf-8-sig')
@@ -35,6 +35,8 @@ def collect(root,history,d,out):
         for rid,g in v.groupby('race_id',sort=False):
             if len(g)!=3 or tuple(g.finish_position)!=(1,2,3) or g.car_no.isna().any() or tuple(map(int,g.car_no))!=truth[rid]:
                 audit['podium_mismatch']+=1;continue
+            raw=tuple(str(x).strip() if pd.notna(x) and str(x).strip() else '<missing>' for x in g.winning_method.iloc[:2])
+            raw_seen.setdefault(rid,set()).add(raw)
             a,b=map(method,g.winning_method.iloc[:2])
             if a not in METHODS1 or b not in METHODS2:continue
             z=METHODS1.index(a)*4+METHODS2.index(b)
@@ -52,6 +54,16 @@ def collect(root,history,d,out):
     target={rid:next(iter(v)) for rid,v in seen.items() if len(v)==1}
     audit['conflicting_method_races']=sum(len(v)>1 for v in seen.values())
     audit['resolved_races']=len(target);audit['eligible_races']=len(truth)
+    ys=d.drop_duplicates('race_id').set_index('race_id').date.dt.year.to_dict()
+    counts=Counter()
+    for rid in truth:
+        pairs=raw_seen.get(rid,set())
+        if not pairs:counts[(ys[rid],'<no_verified_row>','<no_verified_row>','unresolved')]+=1
+        else:
+            for a,b in pairs:
+                counts[(ys[rid],a,b,SCENES[scene(a,b)])]+=1
+    pd.DataFrame([(*k,v) for k,v in counts.items()],columns=['year','raw_first','raw_second','normalized_scene','races']).sort_values(['year','raw_first','raw_second']).to_csv(out/'raw_method_audit.csv',index=False)
+    assert any(3 in v for v in seen.values()) and any(7 in v for v in seen.values()) and any(11 in v for v in seen.values()), 'all three mark states must be verified from raw results'
     tab=d.drop_duplicates('race_id')[['race_id','date']].copy()
     tab['scene']=tab.race_id.map(target).fillna(UNKNOWN).astype(int)
     tab['year']=tab.date.dt.year
