@@ -189,9 +189,8 @@ def direct_arrays(indices):
             y[o]=hit.ravel()
     return feat,y,sizes
 from boost import fitgroup as shared_fitgroup
-
-def fitgroup(x,y,sizes,configs):
-    return shared_fitgroup(x,y,sizes,configs,threads=args.threads,min_leaf=200)
+from functools import partial
+fitgroup=partial(shared_fitgroup,threads=args.threads,min_leaf=200)
 def fitdirect(indices):
     return fitgroup(*direct_arrays(indices),[('direct31',31,300),('direct63',63,300)])
 def fitcond(indices,stage):
