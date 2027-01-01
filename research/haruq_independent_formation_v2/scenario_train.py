@@ -19,6 +19,7 @@ assert kind=='trio'
 past=np.flatnonzero(meta.year.to_numpy()<year);test=np.flatnonzero(meta.year.to_numpy()==year)
 assert len(past)>15000 and len(test)>10000
 assert (scene_y[past]!=UNKNOWN).sum()>3000,'insufficient verified method labels; stop instead of fabricating scenes'
+assert np.all(np.bincount(scene_y[past],minlength=len(SCENES))[:12]>0), 'all 12 actual method states must be present in historical training'
 from collections import Counter
 print('TRAIN/TEST',year,len(past),len(test),Counter(scene_y[past]),flush=True)
 # Race-level features are permutation invariant. Only pre-race participant history and line data.
