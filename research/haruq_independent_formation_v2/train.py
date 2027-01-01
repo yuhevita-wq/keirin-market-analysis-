@@ -188,15 +188,10 @@ def direct_arrays(indices):
             hit=(k[None]==true[:,None]).all(2);assert (hit.sum(1)==1).all()
             y[o]=hit.ravel()
     return feat,y,sizes
+from boost import fitgroup as shared_fitgroup
+
 def fitgroup(x,y,sizes,configs):
-    def objective(pred,ds):
-        p=softmax(pred,sizes);return p-y,np.maximum(p*(1-p),1e-6)
-    ds=lgb.Dataset(x,label=y,free_raw_data=True,params={'max_bin':31})
-    ds.construct();del x;gc.collect()
-    models={}
-    for name,leaves,rounds in configs:
-        models[name]=lgb.train(dict(objective=objective,metric='None',learning_rate=.04,num_leaves=leaves,max_depth=8,min_data_in_leaf=200,lambda_l2=18,max_bin=31,feature_fraction=.8,verbosity=-1,max_delta_step=1.5,num_threads=args.threads,force_col_wise=True,seed=2027),ds,num_boost_round=rounds)
-    return models
+    return shared_fitgroup(x,y,sizes,configs,threads=args.threads,min_leaf=200)
 def fitdirect(indices):
     return fitgroup(*direct_arrays(indices),[('direct31',31,300),('direct63',63,300)])
 def fitcond(indices,stage):
