@@ -1,0 +1,22 @@
+name: HARUQ dual formation price access preflight
+on:
+  push:
+    branches: [haruq-dual-formation-v1]
+    paths: ['.github/workflows/haruq-dual-formation-access-check.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  access:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Availability only; never print secret
+        env:
+          EXISTING_ODDS_KEY: ${{ secrets.KEIRIN_SEVEN_BET_PRIVATE_KEY_PEM }}
+        run: |
+          if [ -n "$EXISTING_ODDS_KEY" ]; then
+            echo "EXISTING_AUTHORIZED_ACCESS_CONFIGURED"
+          else
+            echo "EXISTING_AUTHORIZED_ACCESS_NOT_CONFIGURED"
+            exit 1
+          fi
