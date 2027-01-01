@@ -1,0 +1,27 @@
+name: Inspect formation ATLAS completed run
+on:
+  push:
+    branches: [haruq-formation-atlas-2021-rebuild]
+    paths: ['.github/workflows/haruq-formation-atlas-inspect.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: haruq-formation-atlas-2021-results
+          run-id: 53065209546
+          github-token: ${{ github.token }}
+          path: results
+      - name: Print compact evaluation and coverage
+        run: |
+          set -e
+          for f in input_audit.json race_population.csv year_splits.csv decision.json formation_evaluation.csv audit_raw_ev_band.csv audit_co_band.csv audit_grade_race_type_n.csv; do
+            echo "===== $f ====="
+            cat "results/$f"
+          done
