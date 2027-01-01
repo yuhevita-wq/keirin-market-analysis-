@@ -39,14 +39,11 @@ with tempfile.TemporaryDirectory() as tmp:
  assert all(np.isclose(r['q'].sum(),1) and 'p' not in r for r in records)
 print('Independent freeze and causal test passed')
 if '--require-lgb' in __import__('sys').argv:
- import lightgbm as lgb
+ from boost import fitgroup,softmax
  sizes=np.full(100,3);y=np.zeros(300);y[::3]=1
  X=np.tile([0.,1.,2.],100)[:,None]
- def obj(pred,ds):
-  p=soft(pred,sizes)
-  return p-y,np.maximum(p*(1-p),1e-6)
- ds=lgb.Dataset(X,label=y,params={'max_bin':31});ds.construct()
- m=lgb.train(dict(objective=obj,metric='None',min_data_in_leaf=5,verbosity=-1,num_threads=2,max_bin=31),ds,num_boost_round=5)
- q=soft(m.predict(X,raw_score=True),sizes)
- assert np.allclose(q.reshape(-1,3).sum(1),1) and q[::3].mean()>1/3
- print('Actual independent grouped boosting smoke passed')
+ models=fitgroup(X,y,sizes,[('small',7,8),('large',15,10)],threads=2,min_leaf=5)
+ for name,m in models.items():
+  q=softmax(m.predict(X,raw_score=True),sizes)
+  assert np.allclose(q.reshape(-1,3).sum(1),1) and q[::3].mean()>1/3
+ print('Actual shared grouped boosting smoke passed: both model fits')
