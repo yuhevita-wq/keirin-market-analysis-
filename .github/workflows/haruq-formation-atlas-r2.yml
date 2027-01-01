@@ -1,0 +1,73 @@
+name: HARUQ formation ATLAS R2 calibration audit
+on:
+  push:
+    branches: [haruq-formation-atlas-r2]
+    paths:
+      - '.github/workflows/haruq-formation-atlas-r2.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: haruq-formation-atlas-r2
+  cancel-in-progress: false
+jobs:
+  train:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /research/haruq_formation_atlas_r2/
+            /data/odds_only/
+            /data/result_universe_v2/combined/
+            /data/rider_condition_2025_202610_full/
+            /data/haruq_atlas/readable/
+            /data/2023/**/entries.csv
+            /data/2023/**/results.csv
+            /data/2024/**/entries.csv
+            /data/2024/**/results.csv
+            /data/2025/**/entries.csv
+            /data/2025/**/results.csv
+            /data/2026_h1/**/entries.csv
+            /data/2026_h1/**/results.csv
+            /data/2026_future_block1/**/entries.csv
+            /data/2026_future_block1/**/results.csv
+            /data/a_class_12/**/entries.csv
+            /data/a_class_12/**/results.csv
+            /data/a3_challenge/**/entries.csv
+            /data/a3_challenge/**/results.csv
+            /data/grade_races/**/*.zip
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: c7c36e36a1e53bec5380dd996bde670b413166be
+          path: history
+          sparse-checkout: |
+            data/rider_history_extended/batches
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install numpy pandas scipy scikit-learn lightgbm
+      - name: Check causal feature and offset invariants
+        run: python research/haruq_formation_atlas_r2/smoke.py --require-lgb
+      - name: Full chronological learning and selection-bias calibration
+        run: OMP_NUM_THREADS=4 OPENBLAS_NUM_THREADS=4 python -u research/haruq_formation_atlas_r2/train.py --history history --threads 4
+      - name: Report available checkpoints
+        if: always()
+        run: |
+          for f in source_year_coverage.csv year_splits.csv formation_evaluation.csv decision.json postselection_reliability.csv; do
+            if [ -f "formation-atlas-results/$f" ]; then
+              echo "$f"
+              cat "formation-atlas-results/$f"
+            fi
+          done
+      - name: Preserve audit artifacts and partial progress
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: haruq-formation-atlas-r2-results
+          path: formation-atlas-results/
+          retention-days: 30
