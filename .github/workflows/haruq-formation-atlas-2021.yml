@@ -1,0 +1,46 @@
+name: HARUQ formation ATLAS full scope 2021-2026
+on:
+  push:
+    branches: [haruq-formation-atlas-2021-rebuild]
+    paths:
+      - '.github/workflows/haruq-formation-atlas-2021.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: haruq-formation-atlas-2021-rebuild
+  cancel-in-progress: false
+jobs:
+  train:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            research/haruq_formation_atlas_2021
+            data/odds_only
+            data/result_universe_v2/combined
+            data/rider_condition_2025_202610_full
+            data/haruq_atlas/readable
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: c7c36e36a1e53bec5380dd996bde670b413166be
+          path: history
+          sparse-checkout: |
+            data/rider_history_extended/batches
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install numpy pandas scipy scikit-learn lightgbm
+      - name: Full chronological training and formation risk calibration
+        run: OMP_NUM_THREADS=4 OPENBLAS_NUM_THREADS=4 python -u research/haruq_formation_atlas_2021/train.py --history history --threads 4
+      - name: Preserve results and partial progress
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: haruq-formation-atlas-2021-results
+          path: formation-atlas-results/
+          retention-days: 30
