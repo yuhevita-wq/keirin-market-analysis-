@@ -1,0 +1,26 @@
+name: HARUQ independent V2 quick regression check
+on:
+  push:
+    branches: [haruq-independent-formation-v2]
+    paths: ['.github/workflows/haruq-independent-v2-smoke.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: research/haruq_independent_formation_v2
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install 'numpy<3' pandas==2.2.3 scipy scikit-learn lightgbm==4.6.0
+      - run: |
+          python -m compileall -q research/haruq_independent_formation_v2
+          python research/haruq_independent_formation_v2/forms.py
+          python research/haruq_independent_formation_v2/strength.py
+          python research/haruq_independent_formation_v2/smoke.py --require-lgb
