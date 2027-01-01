@@ -1,0 +1,95 @@
+name: HARUQ independent probability rebuild V2
+on:
+  push:
+    branches: [haruq-independent-formation-v2]
+    paths:
+      - '.github/workflows/haruq-independent-formation-v2.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: haruq-independent-formation-v2
+  cancel-in-progress: false
+jobs:
+  independent:
+    strategy:
+      fail-fast: false
+      matrix:
+        kind: [exacta, trio]
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    env:
+      OMP_NUM_THREADS: '4'
+      OPENBLAS_NUM_THREADS: '4'
+      PYTHONPATH: '.'
+      PYTHONUNBUFFERED: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /research/haruq_independent_formation_v2/
+            /research/deletion_ai/secure_seven_bet_bridge.py
+            /research/snowberg_observation_corrected_20261027/compact.json
+            /odds_market/
+            /data/odds_ciphertext/
+            /data/audits/odds_seven_bet_runs/
+            /data/odds_only/odds_*.jsonl.gz
+            /data/result_universe_v2/combined/
+            /data/rider_condition_2025_202610_full/
+            /data/haruq_atlas/readable/
+            /data/2023/**/entries.csv
+            /data/2023/**/results.csv
+            /data/2024/**/entries.csv
+            /data/2024/**/results.csv
+            /data/2025/**/entries.csv
+            /data/2025/**/results.csv
+            /data/2026_h1/**/entries.csv
+            /data/2026_h1/**/results.csv
+            /data/2026_future_block1/**/entries.csv
+            /data/2026_future_block1/**/results.csv
+            /data/a_class_12/**/entries.csv
+            /data/a_class_12/**/results.csv
+            /data/a3_challenge/**/entries.csv
+            /data/a3_challenge/**/results.csv
+            /data/grade_races/**/*.zip
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: c7c36e36a1e53bec5380dd996bde670b413166be
+          path: history
+          sparse-checkout: |
+            data/rider_history_extended/batches
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install 'numpy<3' pandas==2.2.3 scipy scikit-learn lightgbm==4.6.0 requests beautifulsoup4
+      - name: Invariants and actual LightGBM smoke
+        run: |
+          python research/haruq_independent_formation_v2/forms.py
+          python research/haruq_independent_formation_v2/strength.py
+          python research/haruq_independent_formation_v2/smoke.py --require-lgb
+      - name: Odds-free independent model training; no private price access
+        run: python -u research/haruq_independent_formation_v2/train.py --kind ${{ matrix.kind }} --history history --out independent-results --threads 4 --frozen "$RUNNER_TEMP/frozen.pkl.gz"
+      - name: Read-only market comparison AFTER independent probabilities frozen
+        env:
+          KEIRIN_SEVEN_BET_PRIVATE_KEY_PEM: ${{ secrets.KEIRIN_SEVEN_BET_PRIVATE_KEY_PEM }}
+        run: python -u research/haruq_independent_formation_v2/evaluate.py --out independent-results --frozen "$RUNNER_TEMP/frozen.pkl.gz" --kind ${{ matrix.kind }}
+      - name: Report checkpoints
+        if: always()
+        run: |
+          for f in source_year_coverage.csv independent_oof.csv independent_selection_2025H1.csv frozen_independent_config.json frozen_independent_oof.csv market_comparison_only.csv price_audit.json portfolio_evaluation.csv decision.json; do
+            if [ -f "independent-results/$f" ]; then echo "$f"; cat "independent-results/$f"; fi
+          done
+      - name: Upload aggregate audit and model weights only
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: independent-formation-${{ matrix.kind }}
+          path: |
+            independent-results/*.csv
+            independent-results/*.json
+            independent-results/*.txt
+          if-no-files-found: warn
+          retention-days: 30
