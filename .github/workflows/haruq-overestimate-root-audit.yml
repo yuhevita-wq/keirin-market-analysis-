@@ -1,0 +1,87 @@
+name: HARUQ frozen V2 overestimate root audit
+on:
+  push:
+    branches: [haruq-overestimate-root-audit]
+    paths:
+      - '.github/workflows/haruq-overestimate-root-audit.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: haruq-overestimate-root-audit
+  cancel-in-progress: false
+jobs:
+  independent:
+    strategy:
+      fail-fast: false
+      matrix:
+        kind: [exacta, trio]
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    env:
+      OMP_NUM_THREADS: '4'
+      OPENBLAS_NUM_THREADS: '4'
+      PYTHONPATH: '.'
+      PYTHONUNBUFFERED: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /research/haruq_independent_formation_v2/
+            /research/deletion_ai/secure_seven_bet_bridge.py
+            /research/snowberg_observation_corrected_20261027/compact.json
+            /odds_market/
+            /data/odds_ciphertext/
+            /data/audits/odds_seven_bet_runs/
+            /data/odds_only/odds_*.jsonl.gz
+            /data/result_universe_v2/combined/
+            /data/rider_condition_2025_202610_full/
+            /data/haruq_atlas/readable/
+            /data/2023/**/entries.csv
+            /data/2023/**/results.csv
+            /data/2024/**/entries.csv
+            /data/2024/**/results.csv
+            /data/2025/**/entries.csv
+            /data/2025/**/results.csv
+            /data/2026_h1/**/entries.csv
+            /data/2026_h1/**/results.csv
+            /data/2026_future_block1/**/entries.csv
+            /data/2026_future_block1/**/results.csv
+            /data/a_class_12/**/entries.csv
+            /data/a_class_12/**/results.csv
+            /data/a3_challenge/**/entries.csv
+            /data/a3_challenge/**/results.csv
+            /data/grade_races/**/*.zip
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: c7c36e36a1e53bec5380dd996bde670b413166be
+          path: history
+          sparse-checkout: |
+            data/rider_history_extended/batches
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install 'numpy<3' pandas==2.2.3 scipy scikit-learn lightgbm==4.6.0 requests beautifulsoup4
+      - uses: actions/download-artifact@v4
+        with:
+          name: independent-formation-${{ matrix.kind }}
+          run-id: 53151304984
+          github-token: ${{ github.token }}
+          path: frozen-weights
+      - name: Replay unchanged probability model; no market access
+        run: python -u research/haruq_independent_formation_v2/root_replay.py --kind ${{ matrix.kind }} --history history --out root-results --threads 4 --frozen "$RUNNER_TEMP/root.pkl.gz"
+      - name: Attribute errors only after independent probabilities reproduced
+        env:
+          KEIRIN_SEVEN_BET_PRIVATE_KEY_PEM: ${{ secrets.KEIRIN_SEVEN_BET_PRIVATE_KEY_PEM }}
+        run: python -u research/haruq_independent_formation_v2/root_compare.py --kind ${{ matrix.kind }} --out root-results --frozen "$RUNNER_TEMP/root.pkl.gz"
+      - name: Upload aggregate diagnosis
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: root-audit-${{ matrix.kind }}
+          path: root-results/*.csv
+          retention-days: 30
