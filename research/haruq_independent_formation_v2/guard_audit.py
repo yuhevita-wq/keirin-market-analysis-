@@ -1,4 +1,4 @@
-"""Matched six-ticket RUSH replay. No policy chosen on evaluated months."""
+"""Matched RUSH replay, flexible alternative widths. No policy chosen on evaluated months."""
 import hashlib,gzip,pickle,json,subprocess,argparse
 from collections import Counter,defaultdict
 from pathlib import Path
@@ -19,7 +19,7 @@ proc=subprocess.Popen(['node',str(a.rush/'guard_run.mjs')],stdin=subprocess.PIPE
 # All policies evaluated on identical overall population; baseline replayed on each selected cohort and matching stake.
 agg=defaultdict(lambda:np.zeros(17));changes=defaultdict(Counter);population=Counter();reject=Counter()
 def metrics(z,o,h):
-    ix=np.array(z['ix'],int);k=len(ix);assert k==6 and len(set(ix))==6
+    ix=np.array(z['ix'],int);k=len(ix);assert k>=2 and len(set(ix))==k
     if z['mode']=='integer':s=np.array(z['stakes'],float)
     elif z['mode']=='flat':s=np.ones(k)
     elif z['mode']=='dutch':s=(1/o[ix])/(1/o[ix]).sum()*k
@@ -29,6 +29,9 @@ def metrics(z,o,h):
 for r in rows:
     o=books.get(r['id'])
     if o is None:continue
+    # Provider quotes are decimal tenths; undo floating storage noise, not the quote.
+    raw=np.asarray(o,dtype=np.float64);o=np.round(raw,1)
+    assert np.allclose(raw,o,rtol=1e-7,atol=1e-5), 'unexpected non-tenth odds'
     keys=['-'.join(str(r['cars'][j]) for j in v) for v in outcomes(r['n'],'trio')]
     req={k:r[k] for k in ['id','phase','grade','card']};req['keys']=keys;req['odds']=dict(zip(keys,map(float,o)));req['core']=r['core'].astype(float).tolist();req['hit']=r['hit']
     proc.stdin.write(json.dumps(req,allow_nan=False)+'\n');proc.stdin.flush();v=json.loads(proc.stdout.readline())
@@ -37,13 +40,13 @@ for r in rows:
     old=v['guard']['rush_original_flat'];b=metrics(old,o,h)
     for name,z in v['guard'].items():
         m=metrics(z,o,h)
-        if name.startswith(('original_flat_','original_fractional_','original_integer_no_trigami','nearest_','one_change_','same_family_')):assert not m[4] and not m[5],(name,m)
-        if name.startswith(('nearest_','one_change_','same_family_')):assert z['coreP']+1e-7>=old['coreP']
+        if name.startswith(('original_flat_','original_fractional_','original_integer_no_trigami','nearest_','one_change_','same_family_','flex_')):assert not m[4] and not m[5],(name,m)
+        if name.startswith(('nearest_','one_change_','same_family_','flex_')):assert z['coreP']+1e-7>=old['coreP']
         match_stake=m[1]/b[1]
         # Control hit/profit classification preserved under equal scale.
         control=np.array([b[2],b[3]*match_stake,b[6],int(b[2] and not m[2]),int(m[2] and not b[2]),int(b[6] and not m[6]),int(m[6] and not b[6])])
         agg[(mm,name)]+=np.r_[m,control]
-        changes[(mm,name)][6-z['overlap']]+=1
+        changes[(mm,name)][(6-z["overlap"],len(z["ix"])-z["overlap"],len(z["ix"]))]+=1
     if sum(population.values())%500==0:print('MATCHED',sum(population.values()),flush=True)
 proc.stdin.close();assert proc.wait()==0
 assert sum(population.values())>1000,(population,reject)
@@ -53,7 +56,7 @@ d['population']=d.month.map(population);d['roi']=d.payout/d.stake;d['baseline_ro
 d['hit_rate']=d.hits/d.races;d['hit_rate_all']=d.hits/d.population
 d['prediction_roi']=d.expected_payout/d.stake
 d.to_csv(a.out/'rush_guard_monthly.csv',index=False)
-pd.DataFrame([(m,p,k,v) for (m,p),c in changes.items() for k,v in c.items()],columns=['month','policy','changed_tickets','races']).to_csv(a.out/'rush_guard_changes.csv',index=False)
-json.dump(dict(population=dict(population),matched=sum(population.values()),reject=dict(reject),width=6,criterion='same original RUSH six; replacement requires CORE mass >= original and zero losing/break-even hits at recorded prices; no fit',comparison='fixed 100-yen stakes, fractional reference, simulated fixed integer totals 12/18/30 units; no actual purchases',period='2026 Apr-Jun previously inspected retrospective sample; no independent confirmation',production=False),open(a.out/'rush_guard_config.json','w'),indent=2)
+pd.DataFrame([(m,p,*k,v) for (m,p),c in changes.items() for k,v in c.items()],columns=['month','policy','removed_tickets','added_tickets','points','races']).to_csv(a.out/'rush_guard_changes.csv',index=False)
+json.dump(dict(population=dict(population),matched=sum(population.values()),reject=dict(reject),baseline_width=6,alternative_width='variable; no fixed ceiling',criterion='original RUSH control; alternatives require CORE mass >= original and zero losing/break-even hits at recorded prices; no fit',comparison='fixed 100-yen stakes, fractional reference, simulated fixed integer totals 12/18/30 units; no actual purchases',period='2026 Apr-Jun previously inspected retrospective sample; no independent confirmation',production=False),open(a.out/'rush_guard_config.json','w'),indent=2)
 g=d.groupby('policy')[cols].sum();g['roi']=g.payout/g.stake;g['same_cohort_baseline_roi']=g.matched_baseline_payout/g.stake;g['hit_rate']=g.hits/g.races
 print(g[['races','hits','roi','same_cohort_baseline_roi','hit_rate','trigami_hits','lost_hits','recovered_hits']].to_string(),flush=True)
