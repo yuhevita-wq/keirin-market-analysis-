@@ -1,0 +1,117 @@
+name: HARUQ ATLAS - December 2026 full archive
+on:
+  push:
+    branches: [data/haruq-atlas-202612-full]
+    paths: ['.github/workflows/haruq-atlas-full-december.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: haruq-full-race-collection
+  cancel-in-progress: false
+jobs:
+  december:
+    uses: ./.github/workflows/full-race-month-worker.yml
+    with:
+      month: '2026-12'
+  register:
+    needs: december
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      PYTHONPATH: src
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            odds_market
+            src
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          path: atlas-main
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install requests beautifulsoup4 lxml
+      - name: Verify December checkpoint bytes and extend the existing verified catalog
+        run: |
+          python -u - <<'PY'
+          import calendar, json, os, hashlib
+          from pathlib import Path
+          from collections import Counter
+          from datetime import date, timedelta
+          from odds_market import full_race_collect as c
+          month='2026-12'
+          base=Path('atlas-main/data/haruq_atlas')
+          regpath=base/'full_archive_index.json'
+          reg=json.loads(regpath.read_text())
+          if reg['scope'][1] != '2026-11-30':raise ValueError('Existing registry scope changed; do not overwrite')
+          s=c.api()
+          old=reg['catalog_asset']
+          prior=json.loads(c.read(s,{'id':old['id'],'digest':'sha256:'+old['sha256']}))
+          if prior['schema']!='haruq_full_race_catalog_v1' or prior['scope']!='2025-01..2026-11' or len(prior['months'])!=23 or not prior['ciphertext_readback_verified']:raise ValueError('Prior catalog mismatch')
+          seen=set()
+          for m in prior['months']:
+              ids=[x for d in m['days'] for x in d['race_ids']]
+              if len(ids)!=len(set(ids)) or len(ids)!=m['complete_races'] or seen.intersection(ids):raise ValueError('Prior duplicate IDs')
+              seen.update(ids)
+          if len(seen)!=prior['totals']['complete_races']:raise ValueError('Prior count mismatch')
+          rel=c.release(s,month);assets=c.assets(s,rel)
+          obj=manifest=None
+          for a in sorted((a for n,a in assets.items() if n.startswith('month-'+month+'-') and n.endswith('.json')),key=lambda a:a['id'],reverse=True):
+              candidate=json.loads(c.read(s,a))
+              if candidate.get('schema')=='haruq_full_race_month_v1' and candidate.get('month')==month and candidate.get('complete_calendar') and candidate.get('release_id')==rel['id']:
+                  obj,manifest=candidate,a;break
+          if obj is None:raise ValueError('No complete-calendar December manifest')
+          expected=[f'2026-12-{i:02d}' for i in range(1,32)]
+          if [d['date'] for d in obj['days']]!=expected:raise ValueError('December calendar mismatch')
+          ids=set();markets=Counter()
+          for d in obj['days']:
+              if not c.valid_checkpoint(s,d,assets,d['date']):raise ValueError('Invalid December checkpoint '+d['date'])
+              a=set(d['race_ids'])
+              if len(a)!=d['complete_races'] or seen.intersection(a) or ids.intersection(a):raise ValueError('Duplicate December race ID '+d['date'])
+              ids.update(a);markets.update(d['market_rows'])
+          if not ids or len(ids)!=obj['complete_races'] or dict(markets)!=obj['market_rows'] or obj['remaining_failures']!=sum(len(d['failures']) for d in obj['days']):raise ValueError('December counts mismatch')
+          record={'month':month,'release_id':rel['id'],'manifest_asset_id':manifest['id'],'manifest_asset_name':manifest['name'],'complete_races':len(ids),'remaining_failures':obj['remaining_failures'],'market_rows':dict(markets),'days':obj['days']}
+          prior['months'].append(record);prior['scope']='2025-01..2026-12'
+          prior['totals']['complete_races']+=len(ids);prior['totals']['remaining_failures']+=obj['remaining_failures']
+          allmarket=Counter(prior['totals']['market_rows']);allmarket.update(markets);prior['totals']['market_rows']=dict(allmarket)
+          run=os.environ['GITHUB_RUN_ID']+'-'+os.environ['GITHUB_RUN_ATTEMPT']
+          out=Path('catalog-audit');out.mkdir()
+          p=out/f'full-race-catalog-{run}.json';c.dump(p,prior);indexrel=c.release(s,'index');asset=c.upload(s,indexrel,p)
+          reg.update(source_ref=os.environ['GITHUB_SHA'],source_run=int(os.environ['GITHUB_RUN_ID']),catalog_release_id=indexrel['id'],catalog_asset={'id':asset['id'],'name':asset['name'],'bytes':p.stat().st_size,'sha256':c.sha(p.read_bytes())},scope=['2025-01-01','2026-12-31'])
+          v=reg['verified_by_source_run'];v.update(complete_races=prior['totals']['complete_races'],remaining_failures=prior['totals']['remaining_failures'],duplicate_ids=0)
+          v['months'].append({'month':month,'complete_races':len(ids),'unresolved':obj['remaining_failures']})
+          v['month_2026_12']={'release_id':rel['id'],'manifest_asset_id':manifest['id'],'days':[{'date':d['date'],'discovered':d['discovered'],'complete':d['complete_races'],'girls_excluded':d['girls_excluded'],'unresolved':len(d['failures']),'encrypted_asset':({'id':d['asset_id'],'name':d['asset_name'],'bytes':d['ciphertext_bytes'],'sha256':d['ciphertext_sha256']} if d['complete_races'] else None)} for d in obj['days']]}
+          c.dump(regpath,reg)
+          # Importer previously hard-coded 23 months. Validate the catalog against the registered extent.
+          importer=base/'import_full_archive.py'
+          src=importer.read_text(encoding='utf-8')
+          old_scope='c.get("scope") != "2025-01..2026-11"'
+          old_length='len(months) != 23'
+          if old_scope not in src or old_length not in src:raise ValueError('Importer changed; inspect before registration')
+          src=src.replace(old_scope,'c.get("scope") != REG["scope"][0][:7]+".."+REG["scope"][1][:7]').replace(old_length,'[m["month"] for m in months] != [m["month"] for m in REG["verified_by_source_run"]["months"]]').replace('a.month or ["2026-11"]','a.month or [REG["scope"][1][:7]]')
+          importer.write_text(src,encoding='utf-8')
+          summary={'month':month,'complete_races':len(ids),'remaining_failures':obj['remaining_failures'],'catalog_asset_id':asset['id'],'scope':reg['scope'],'ciphertext_readback_verified':True}
+          c.dump(out/'december-registration.json',summary)
+          print(json.dumps(summary),flush=True)
+          PY
+          python -m py_compile atlas-main/data/haruq_atlas/import_full_archive.py
+      - name: Register verified December catalog on main
+        working-directory: atlas-main
+        run: |
+          git config user.name 'HARUQ ATLAS'
+          git config user.email 'github-actions[bot]@users.noreply.github.com'
+          git add data/haruq_atlas/full_archive_index.json data/haruq_atlas/import_full_archive.py
+          git commit -m "ATLAS: integrate verified December 2026 full-race archive"
+          git pull --rebase origin main
+          git push origin HEAD:main
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: haruq-atlas-december-catalog
+          path: catalog-audit/
+          retention-days: 90
