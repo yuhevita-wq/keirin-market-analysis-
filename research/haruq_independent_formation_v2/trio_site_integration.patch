@@ -1,0 +1,48 @@
+diff --git a/public/client.mjs b/public/client.mjs
+index 647c258..985f73d 100644
+--- a/public/client.mjs
++++ b/public/client.mjs
+@@ -2,6 +2,7 @@ import {atlasLoadFor} from './core-history-v11.mjs'
+ import {strict} from './inference.mjs'
+ import {getHTML,daily,parseCard,parseResult,parseOdds} from './source.mjs'
+ import {coreFormation} from './core-formation.mjs'
++import {coreTrio} from './core-trio.mjs'
+ // 開催名は判定に使わない。S級9車は既存の学習済み9車区分に接続する。
+ const S9={'予選':'予選','二次予選':'二次予選','敗者戦':'選抜','選抜':'選抜','初日特選':'特選','特選':'特選','準決勝':'特選','決勝':'特選','その他':'特選'}
+ export function isS9(c){return c.group.startsWith('S級 / ')&&Object.keys(c.riders).length===9}
+@@ -28,6 +29,7 @@ async function one(day,slug,id,version){let path='/'+slug+'/racedetail/'+id+'/',
+  const {odds,closed,stamp}=parseOdds(await getHTML(path+'?pageType=odds'),c)
+  b.reference=closed||day<now().slice(0,10)||(day===now().slice(0,10)&&!!c.time&&c.time<=now().slice(11,16))
+  c.stamp=b.stamp=stamp;b.fetchedAt=now().slice(0,19)+'+09:00'
++ try{b.trio=await coreTrio(c,day,coreInput,odds['3連複'],c.paid||[],undefined,version)}catch(e){b.trio={status:'hold',reason:e.message}}
+  b.formation14=await coreFormation(c,day,coreInput,odds['3連単'],c.paid||[],undefined,version)
+  if(b.formation14.status==='ready'){
+   const q=b.formation14
+diff --git a/public/source.mjs b/public/source.mjs
+index 6f31d3b..40395e9 100644
+--- a/public/source.mjs
++++ b/public/source.mjs
+@@ -16,11 +16,19 @@ export function group(t,rs){return phaseGroup(t,rs)}
+ export async function getHTML(path){let r=await fetch('/api/source?path='+encodeURIComponent(path),{cache:'no-store'});if(!r.ok)throw Error('取得失敗 '+r.status);return r.text()}
+ export function daily(html,day){let d=doc(html),out={};for(let a of all(d,'a[href*="/racedetail/"]')){let path=new URL(a.getAttribute('href'),'https://keirin.kdreams.jp').pathname,m=path.match(/^\/([a-z0-9_-]+)\/racedetail\/(\d{16})\/?$/);if(m&&dayFromId(m[2])===day)out[m[2]]={id:m[2],slug:m[1],no:+m[2].slice(-2)}}return Object.values(out).sort((a,b)=>a.id.localeCompare(b.id))}
+ export function parseCard(html,day,slug,id){let d=doc(html),title=nf(d.title),no=+id.slice(-2),m=title.match(/レース詳細\s*\|\s*.+?\s+\d+R\s+(.+?)\s*\|/),venue=(norm(d.title).match(/^(.+?競輪)\s+レース詳細/)||[])[1]?.replace('競輪',''),time=(text(d.body).match(/投票締切\s*(\d{1,2}:\d{2})/)||[])[1]?.padStart(5,'0')||'';
+- if(!m||raceDate(d)!==day||!sameRace(d,venue,no)||dayFromId(id)!==day)throw Error('race mismatch');let type=m[1],rs={},rows=[];
+- for(let t of all(d,'table.racecard_table')){let hd=norm(all(t,'th').map(text).join(' ')),r=tabrows(t).filter(row=>$(row,'td.num')&&$(row,'td.rider'));if(hd.includes('直近4ヶ月の成績')&&hd.includes('競走得点')&&hd.includes('ギヤ')&&r.length>=4){rows=r;break}}
++ if(!m||raceDate(d)!==day||!sameRace(d,venue,no)||dayFromId(id)!==day)throw Error('race mismatch');let type=m[1],rs={},rows=[],trioColumns=false;
++ for(let t of all(d,'table.racecard_table')){let hd=norm(all(t,'th').map(text).join(' ')),r=tabrows(t).filter(row=>$(row,'td.num')&&$(row,'td.rider'));if(hd.includes('直近4ヶ月の成績')&&hd.includes('競走得点')&&hd.includes('ギヤ')&&r.length>=4){rows=r;trioColumns=hd.includes("勝率")&&(hd.includes("2連対率")||hd.includes("２連対率"))&&(hd.includes("3連対率")||hd.includes("３連対率"));break}}
+  if(rows.length<4)throw Error('card missing');let absent=false;
+- for(let row of rows){let rider=$(row,'td.rider'),n=+(text($(row,'td.num')).match(/[1-9]/)||[])[0];if(!n||rs[n])throw Error('car mismatch');let profile=text($(rider,'span.home')),full=text(rider),name=profile&&full.endsWith(profile)?norm(full.slice(0,-profile.length)):full,pr=profile.split('/').map(norm),pref=pr.length===3?compact(pr[0]):compact(profile),term=pr.length===3?nf(pr[2]).replace(/\D/g,''):'',after=direct(row,'td'),i=after.indexOf(rider),cl=nf(text(after[i+1])),score=text(after[i+4]);if(/欠車|欠場|出走取消/.test(profile)){absent=true;continue}let st=after.slice(i+1).map(x=>text(x)).find(x=>/^(逃|両|追)$/.test(x));rs[n]={styleCode:({逃:0,両:1,追:2})[st],key:[compact(nf(name)),nf(pref),term].join('|'),term,name,score,class:cl}}
+- let event=meetingFromTitle(title),g=group(type,rs,event),c={coreGrade:/\b(?:G[123]|GP)\b/i.test(title)||/グランプリ/.test(event)?3:/\bF1\b/i.test(title)?1:/\bF2\b/i.test(title)?2:-1,id,slug,no,venue,time,type,event,phaseGroup:phaseGroup(type,rs),group:g,url:'https://keirin.kdreams.jp/'+slug+'/racedetail/'+id+'/',riders:rs,absent,lines:[]};if(!/^(A級|S級|チャレンジ) \/ /.test(g))return {id,excluded:true}
++ for(let row of rows){let rider=$(row,'td.rider'),n=+(text($(row,'td.num')).match(/[1-9]/)||[])[0];if(!n||rs[n])throw Error('car mismatch');let profile=text($(rider,'span.home')),full=text(rider),name=profile&&full.endsWith(profile)?norm(full.slice(0,-profile.length)):full,pr=profile.split('/').map(norm),pref=pr.length===3?compact(pr[0]):compact(profile),term=pr.length===3?nf(pr[2]).replace(/\D/g,''):'',after=direct(row,'td'),i=after.indexOf(rider),cl=nf(text(after[i+1])),score=text(after[i+4]);if(/欠車|欠場|出走取消/.test(profile)){absent=true;continue}let st=after.slice(i+1).map(x=>text(x)).find(x=>/^(逃|両|追)$/.test(x));const rateValue=(v,max=Infinity)=>{v=nf(v).replace(/[%％,]/g,'');return /^\d+(?:\.\d+)?$/.test(v)&&+v<=max?+v:undefined};
++ const extra={age:rateValue(nf(pr[1]||'').replace(/歳/g,''),100)};
++ // The ATLAS raw-row layout uses the 17 fields immediately after rider name.
++ // Capture only when the table labels and exact score/style positions agree.
++ if(trioColumns&&after.length===i+18&&nf(text(after[i+2]))===st&&/^[AS][123S]$/.test(cl)&&rateValue(text(after[i+4]))!==undefined){
++ const vals=after.slice(i+5,i+18).map(x=>text(x)),counts=vals.slice(0,10).map(v=>rateValue(v)),rates=vals.slice(10).map(v=>rateValue(v,100));
++ if(counts.every(Number.isInteger)&&rates.every(Number.isFinite)&&rates[0]<=rates[1]&&rates[1]<=rates[2])Object.assign(extra,{s_count:counts[0],b_count:counts[1],nige_count:counts[2],makuri_count:counts[3],sashi_count:counts[4],mark_count:counts[5],win_rate:rates[0],top2_rate:rates[1],top3_rate:rates[2]})
++ }
++ rs[n]={...extra,style:st,styleCode:({逃:0,両:1,追:2})[st],key:[compact(nf(name)),nf(pref),term].join('|'),term,name,score,class:cl}}
++ let event=meetingFromTitle(title),g=group(type,rs,event),c={trioGrade:/グランプリ/.test(event)?"GP":(title.match(/\b(?:G[123]|GP|F[12])\b/i)||[])[0]||"",coreGrade:/\b(?:G[123]|GP)\b/i.test(title)||/グランプリ/.test(event)?3:/\bF1\b/i.test(title)?1:/\bF2\b/i.test(title)?2:-1,id,slug,no,venue,time,type,event,phaseGroup:phaseGroup(type,rs),group:g,url:'https://keirin.kdreams.jp/'+slug+'/racedetail/'+id+'/',riders:rs,absent,lines:[]};if(!/^(A級|S級|チャレンジ) \/ /.test(g))return {id,excluded:true}
+  try{let container=all(d,'dl.racecard_footer-contents').find(x=>text(direct(x,'dt')[0])==='並び予想'),p=container&&$(container,'div.line_position');if(!p)throw Error('並び未掲載');let ls=[],l=[];for(let icon of p.children){if(icon.tagName!=='SPAN'||!icon.classList.contains('icon_p'))throw Error('不明な区切り');if(icon.classList.contains('space')){if(text(icon))throw Error('区切りに車番あり');if(l.length){ls.push(l);l=[]}continue}let car=null,role='';for(let node of direct(icon,'span')){let t=text(node);if(/^[1-9]$/.test(t)){if(car!==null)throw Error('同じ位置に複数の車番');car=+t;let co=[...node.classList].filter(s=>/^p00[1-9]$/.test(s));if(co.length&&co.join()!=='p00'+t)throw Error('車番アイコン不一致')}else if(t&&t!=='←')role=t}
+  if(car===null&&compact(text(icon))!=='←')throw Error('車番不明');if(role.includes('競'))throw Error('競り・位置未確認');if(car!==null)l.push(car)}
+  if(l.length)ls.push(l);let ns=names(rs);if(ls.flat().sort((a,b)=>a-b).join()!==ns.join())throw Error('車番の重複・不足');
