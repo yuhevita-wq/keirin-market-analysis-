@@ -25,10 +25,10 @@ def download(asset_id, expected):
 def get_catalog():
     a = REG["catalog_asset"]
     c = json.loads(download(a["id"], a["sha256"]))
-    if c.get("schema") != "haruq_full_race_catalog_v1" or c.get("scope") != "2025-01..2026-11":
+    if c.get("schema") != "haruq_full_race_catalog_v1" or c.get("scope") != REG["scope"][0][:7]+".."+REG["scope"][1][:7]:
         raise ValueError("Unexpected catalog schema or scope")
     months = c["months"]
-    if len(months) != 23 or sum(x["complete_races"] for x in months) != c["totals"]["complete_races"]:
+    if [m["month"] for m in months] != [m["month"] for m in REG["verified_by_source_run"]["months"]] or sum(x["complete_races"] for x in months) != c["totals"]["complete_races"]:
         raise ValueError("Catalog total mismatch")
     seen=set()
     for month in months:
@@ -120,7 +120,7 @@ def main():
         dest.mkdir(parents=True,exist_ok=True,mode=0o700)
         if dest.stat().st_mode & 0o077:p.error("Output directory is not private (chmod 700)")
     cat=get_catalog()
-    wanted=set(a.month or ["2026-11"])
+    wanted=set(a.month or [REG["scope"][1][:7]])
     available={x["month"] for x in cat["months"]}
     if not wanted<=available:p.error("Unknown archive month")
     for month in cat["months"]:
