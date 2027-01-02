@@ -1,0 +1,64 @@
+name: HARUQ final optimizer curse audit
+on:
+  push:
+    branches: [haruq-trio-optimizer-final-v1]
+    paths:
+      - '.github/workflows/haruq-trio-optimizer-final-v1.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  optimizer_final:
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    env:
+      OMP_NUM_THREADS: '4'
+      OPENBLAS_NUM_THREADS: '4'
+      PYTHONPATH: '.'
+      PYTHONUNBUFFERED: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /research/haruq_independent_formation_v2/
+            /research/deletion_ai/secure_seven_bet_bridge.py
+            /research/snowberg_observation_corrected_20261027/compact.json
+            /odds_market/
+            /data/odds_ciphertext/
+            /data/audits/odds_seven_bet_runs/
+            /data/odds_only/odds_*.jsonl.gz
+            /data/result_universe_v2/combined/
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install 'numpy<3' pandas==2.2.3 scipy scikit-learn lightgbm==4.6.0 requests beautifulsoup4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: frozen-*
+          run-id: 53284714779
+          github-token: ${{ github.token }}
+          path: frozen-input
+      - name: Verify exact selection parity
+        run: |
+          mkdir -p rush-source
+          cat research/haruq_independent_formation_v2/rush-pack-* | base64 -d > "$RUNNER_TEMP/rush-source.tgz"
+          echo "11e884dcabb3620b90c435931511f8f25556b7539e45ec32044368d581e0b0ed  $RUNNER_TEMP/rush-source.tgz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/rush-source.tgz" -C rush-source
+          cp research/haruq_independent_formation_v2/{optimizer_guard,fast_guard,trio_rush_guard,trio_selector}.mjs rush-source/
+          node rush-source/trio_rush_guard.mjs
+          node rush-source/fast_guard.mjs
+      - name: Final all-candidate and selected EV reliability audit
+        env:
+          KEIRIN_SEVEN_BET_PRIVATE_KEY_PEM: ${{ secrets.KEIRIN_SEVEN_BET_PRIVATE_KEY_PEM }}
+        run: python -u research/haruq_independent_formation_v2/optimizer_audit.py --out audit-results --frozen frozen-input --rush rush-source
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: all-years-optimizer-final
+          path: |
+            audit-results/*.csv
+            audit-results/*.json
+          retention-days: 30
