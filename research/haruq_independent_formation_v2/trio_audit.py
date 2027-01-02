@@ -43,7 +43,7 @@ for r in rows:
     for name,x in out.items():
         agg[(month,name)]+=x;width[(month,name,int(x[1]))]+=np.array([1,x[5],x[6]])
     # Common population: lost/recovered PROFITABLE winning outcomes, not merely more hits.
-    for old,new in [('rush6_unconstrained','rush6_no_trigami'),('rush6_no_trigami','rush_variable_no_trigami'),('consensus6_no_trigami','consensus_variable_no_trigami'),('core6_ev14','core_variable_ev14'),('agreement6_ev14','agreement_variable_ev14'),('agreement6_dutch_ev14','agreement_variable_dutch_ev14'),('rush_actual_formation','agreement_variable_ev14'),('rush_actual_return','agreement_variable_ev14')]:
+    for old,new in [('core_variable_ev14','core_probability_ev14'),('core_variable_ev14','core_absolute_net_ev14'),('core6_ev14','core_probability_ev14'),('core6_ev14','core_absolute_net_ev14'),('rush_actual_formation','core_probability_ev14'),('rush_actual_formation','core_absolute_net_ev14'),('rush6_unconstrained','rush6_no_trigami'),('rush6_no_trigami','rush_variable_no_trigami'),('consensus6_no_trigami','consensus_variable_no_trigami'),('core6_ev14','core_variable_ev14'),('agreement6_ev14','agreement_variable_ev14'),('agreement6_dutch_ev14','agreement_variable_dutch_ev14'),('rush_actual_formation','agreement_variable_ev14'),('rush_actual_return','agreement_variable_ev14')]:
         b=out.get(old,np.zeros(11));c=out.get(new,np.zeros(11));pairs[(month,old,new)]+=np.array([1,int(b[0] and c[0]),int(b[5] and c[5]),int(not b[5] and c[5]),int(b[5] and not c[5]),b[6],c[6],int(not b[0] and c[0])])
     if audit['matched']%500==0:print('MATCHED',audit['matched'],flush=True)
 proc.stdin.close();assert proc.wait()==0
