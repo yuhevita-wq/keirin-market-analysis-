@@ -1,0 +1,136 @@
+name: HARUQ Formation Lab full ATLAS probability and EV audit
+on:
+  push:
+    branches: [haruq-trio-ev-all-years-v1]
+    paths:
+      - '.github/workflows/haruq-trio-ev-all-years-v1.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: haruq-trio-ev-all-years-v1
+  cancel-in-progress: false
+jobs:
+  independent:
+    strategy:
+      fail-fast: false
+      matrix:
+        year: [2021, 2022, 2023, 2024, 2025, 2026]
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    env:
+      OMP_NUM_THREADS: '4'
+      OPENBLAS_NUM_THREADS: '4'
+      PYTHONPATH: '.'
+      PYTHONUNBUFFERED: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /research/haruq_independent_formation_v2/
+            /research/deletion_ai/secure_seven_bet_bridge.py
+            /research/snowberg_observation_corrected_20261027/compact.json
+            /odds_market/
+            /data/odds_ciphertext/
+            /data/audits/odds_seven_bet_runs/
+            /data/odds_only/odds_*.jsonl.gz
+            /data/result_universe_v2/combined/
+            /data/rider_condition_2025_202610_full/
+            /data/haruq_atlas/readable/
+            /data/2023/**/entries.csv
+            /data/2023/**/results.csv
+            /data/2024/**/entries.csv
+            /data/2024/**/results.csv
+            /data/2025/**/entries.csv
+            /data/2025/**/results.csv
+            /data/2026_h1/**/entries.csv
+            /data/2026_h1/**/results.csv
+            /data/2026_future_block1/**/entries.csv
+            /data/2026_future_block1/**/results.csv
+            /data/a_class_12/**/entries.csv
+            /data/a_class_12/**/results.csv
+            /data/a3_challenge/**/entries.csv
+            /data/a3_challenge/**/results.csv
+            /data/grade_races/**/*.zip
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: c7c36e36a1e53bec5380dd996bde670b413166be
+          path: history
+          sparse-checkout: |
+            data/rider_history_extended/batches
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install 'numpy<3' pandas==2.2.3 scipy scikit-learn lightgbm==4.6.0 requests beautifulsoup4
+      - uses: actions/download-artifact@v4
+        with:
+          name: independent-formation-trio
+          run-id: 53151304984
+          github-token: ${{ github.token }}
+          path: baseline-trio
+      - name: Freeze all eligible race probabilities (no price secret)
+        run: python -u research/haruq_independent_formation_v2/full_frozen.py --kind trio --year ${{ matrix.year }} --history history --out frozen-results --threads 4 --frozen frozen-results/frozen.pkl.gz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: frozen-${{ matrix.year }}
+          path: |
+            frozen-results/frozen.pkl.gz
+            frozen-results/freeze_config.json
+            frozen-results/source_year_coverage.csv
+          retention-days: 7
+  all_year_audit:
+    needs: independent
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    env:
+      OMP_NUM_THREADS: '4'
+      OPENBLAS_NUM_THREADS: '4'
+      PYTHONPATH: '.'
+      PYTHONUNBUFFERED: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /research/haruq_independent_formation_v2/
+            /research/deletion_ai/secure_seven_bet_bridge.py
+            /research/snowberg_observation_corrected_20261027/compact.json
+            /odds_market/
+            /data/odds_ciphertext/
+            /data/audits/odds_seven_bet_runs/
+            /data/odds_only/odds_*.jsonl.gz
+            /data/result_universe_v2/combined/
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install 'numpy<3' pandas==2.2.3 scipy scikit-learn lightgbm==4.6.0 requests beautifulsoup4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: frozen-*
+          path: frozen-input
+      - name: Verify exact selection parity
+        run: |
+          mkdir -p rush-source
+          cat research/haruq_independent_formation_v2/rush-pack-* | base64 -d > "$RUNNER_TEMP/rush-source.tgz"
+          echo "11e884dcabb3620b90c435931511f8f25556b7539e45ec32044368d581e0b0ed  $RUNNER_TEMP/rush-source.tgz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/rush-source.tgz" -C rush-source
+          cp research/haruq_independent_formation_v2/{full_guard_run,fast_guard,trio_rush_guard,trio_selector}.mjs rush-source/
+          node rush-source/trio_rush_guard.mjs
+          node rush-source/fast_guard.mjs
+      - name: Full calendar probability and fixed EV audit, annual forward calibration
+        env:
+          KEIRIN_SEVEN_BET_PRIVATE_KEY_PEM: ${{ secrets.KEIRIN_SEVEN_BET_PRIVATE_KEY_PEM }}
+        run: python -u research/haruq_independent_formation_v2/full_selection_audit.py --out audit-results --frozen frozen-input --rush rush-source
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: all-years-probability-ev-audit
+          path: |
+            audit-results/*.csv
+            audit-results/*.json
+          retention-days: 30
