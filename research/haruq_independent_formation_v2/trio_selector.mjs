@@ -26,6 +26,10 @@ export function compareSelectors(n,q,o,u,truth=-1){
   ['consensus_variable_no_trigami','flat',0,true,0,0,'consensus'],
   ['core6_ev14','flat',6,true,1.4,0,'core'],
   ['core_variable_ev14','flat',0,true,1.4,0,'core'],
+  ['core_probability_ev14','flat',0,true,1.4,0,'prob'],
+  ['core_absolute_net_ev14','flat',0,true,1.4,0,'net'],
+  ['core_dutch_probability_ev14','dutch',0,true,1.4,0,'prob'],
+  ['core_dutch_absolute_net_ev14','dutch',0,true,1.4,0,'net'],
   ['agreement6_ev14','flat',6,true,1.4,1,'consensus'],
   ['agreement_variable_ev14','flat',0,true,1.4,1,'consensus'],
   ['agreement_variable_dutch_ev14','dutch',0,true,1.4,1,'consensus'],
@@ -37,12 +41,18 @@ export function compareSelectors(n,q,o,u,truth=-1){
   for(const i of c.ix){coreP+=q[i];coInv+=1/o[i];evCore+=q[i]*o[i];evRush+=u[i];weightedRush+=u[i]/o[i];minO=Math.min(minO,o[i])}
   const co=1/coInv,flatCore=evCore/k,flatRush=evRush/k
   // Exact payout constraint for equal 100-yen tickets; dutch is fractional reference.
-  for(const [name,mode,width,gate,ce,re,objective] of defs){
+  // Separate width comparisons; all natural formation widths are eligible.
+  const widthDefs=[
+   ['core_width_'+k+'_ev14','flat',k,true,1.4,0,'core'],
+   ['core_width_'+k+'_prob_ev14','flat',k,true,1.4,0,'prob'],
+   ['core_width_'+k+'_net_ev14','flat',k,true,1.4,0,'net'],
+  ]
+  for(const [name,mode,width,gate,ce,re,objective] of [...defs,...widthDefs]){
    if(width&&width!==k)continue
    let core=mode==='flat'?flatCore:coreP*co,rush=mode==='flat'?flatRush:weightedRush*co
    if(gate&&(mode==='flat'?minO<=k:co<=1))continue
    if(core+1e-12<ce||rush+1e-12<re)continue
-   const score=objective==='core'?core:objective==='rush'?rush:Math.min(core,rush)
+   const score=objective==='core'?core:objective==='rush'?rush:objective==='prob'?coreP:objective==='net'?(core-1)*k:Math.min(core,rush)
    const val={...c,coreP,coreEV:core,rushEV:rush,score,co,minO,mode}
    if(better(result[name],val))result[name]=val
    available[name]=(available[name]||0)+1
@@ -60,6 +70,9 @@ export function selfTest(){
  if(v.result.agreement_variable_ev14||v.result.rush_variable_no_trigami)throw Error('trigami gate failure')
  // Seven riders: every exact structure up to 35 tickets represented, no artificial ceiling.
  if(!candidates(7).some(x=>x.ix.length===35))throw Error('fixed-width ceiling')
- console.log('Trio selector invariants passed')
+ const alt=compareSelectors(7,Array(35).fill(1/35),Array(35).fill(70),Array(35).fill(2),0)
+ if(alt.result.core_variable_ev14.ix.length!==2||alt.result.core_probability_ev14.ix.length!==35||alt.result.core_absolute_net_ev14.ix.length!==35)throw Error('width objective separation')
+ if(JSON.stringify(alt.result)!==JSON.stringify(compareSelectors(7,Array(35).fill(1/35),Array(35).fill(70),Array(35).fill(2),34).result))throw Error('outcome leakage')
+ console.log('Trio selector invariants passed; variable width objectives separated')
 }
 if(typeof process!=='undefined'&&process.argv[1]?.endsWith('trio_selector.mjs'))selfTest()
