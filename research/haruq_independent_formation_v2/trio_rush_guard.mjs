@@ -23,10 +23,10 @@ export function guardRush(n,q,o,u,rush){
  const original=new Set(rush.ix),b=desc(rush.family,rush.ix,q,o,u,original),out={}
  const put=(name,c,mode,stakes=null)=>{const coreEV=stakes?sum(c.ix.map((i,j)=>q[i]*o[i]*stakes[j]))/sum(stakes):mode==='flat'?c.coreFlat:c.coreDutch, rushEV=stakes?sum(c.ix.map((i,j)=>u[i]*stakes[j]))/sum(stakes):mode==='flat'?c.rushFlat:c.rushDutch;out[name]={...c,mode,stakes,coreEV,rushEV}}
  put('rush_original_flat',b,'flat')
- if(b.minO>6)put('original_flat_no_trigami',b,'flat')
- if(b.co>1)put('original_fractional_no_trigami',b,'dutch')
- if(b.coreFlat>=1.4&&b.minO>6)put('original_flat_ev14',b,'flat')
- if(b.coreDutch>=1.4&&b.co>1)put('original_fractional_ev14',b,'dutch')
+ if(b.minO>6+EPS)put('original_flat_no_trigami',b,'flat')
+ if(b.co>1+EPS)put('original_fractional_no_trigami',b,'dutch')
+ if(b.coreFlat>=1.4&&b.minO>6+EPS)put('original_flat_ev14',b,'flat')
+ if(b.coreDutch>=1.4&&b.co>1+EPS)put('original_fractional_ev14',b,'dutch')
  for(const B of [12,18,30]){
   const a=integerAllocation(b.ix,o,B)
   // Budget-matched controls use equal original tickets, not another sample.
